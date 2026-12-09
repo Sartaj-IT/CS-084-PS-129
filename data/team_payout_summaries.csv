@@ -1,0 +1,5 @@
+team_id,gross_winnings,taxable_base,fines,net_distributable,organisation_amount,disqualified,scheduled_date,held
+TEST1,100000,100000,0,100000,20000,false,2027-01-30T00:00:00,false
+TEST2,100000,100000,0,100000,20000,false,2027-01-30T00:00:00,false
+TEST3,100000,100000,0,100000,20000,false,,true
+TEST4,100000,100000,0,100000,20000,false,,true
