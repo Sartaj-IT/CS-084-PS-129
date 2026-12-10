@@ -1,6 +1,8 @@
 
 import pytest
 import modules.scheduling as scheduling
+import sys
+import main as cli_main
 
 
 @pytest.fixture
@@ -196,3 +198,71 @@ def test_server_selection_rejects_missing_or_invalid_ping_data():
                 "south": {"server-a": 10},
             },
         )
+
+
+def test_csv_loaders_read_explicit_team_regions_and_ping_measurements(tmp_path):
+    regions = tmp_path / "regions.csv"
+    regions.write_text(
+        "team_id,region\nT1,west\nT2,south\n",
+        encoding="utf-8",
+    )
+    pings = tmp_path / "pings.csv"
+    pings.write_text(
+        "region,server,ping_ms\nwest,server-a,20\nsouth,server-a,80\n",
+        encoding="utf-8",
+    )
+
+    loaded_regions = scheduling.load_team_regions(regions)
+    loaded_pings = scheduling.load_regional_ping_table(pings)
+    assert loaded_regions == {"T1": "west", "T2": "south"}
+    assert scheduling.select_server_by_ping(
+        "T1", "T2", loaded_regions, loaded_pings
+    ) == "server-a"
+
+
+def test_ping_csv_rejects_duplicate_region_server_pair(tmp_path):
+    pings = tmp_path / "pings.csv"
+    pings.write_text(
+        "region,server,ping_ms\nwest,server-a,20\nwest,server-a,30\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="Duplicate ping"):
+        scheduling.load_regional_ping_table(pings)
+
+
+def test_schedule_match_cli_uses_supplied_region_and_ping_csvs(
+    setup_scheduling, tmp_path, monkeypatch, capsys
+):
+    regions = tmp_path / "regions.csv"
+    regions.write_text(
+        "team_id,region\nT1,west\nT2,south\n",
+        encoding="utf-8",
+    )
+    pings = tmp_path / "pings.csv"
+    pings.write_text(
+        "region,server,ping_ms\n"
+        "west,server-a,20\nsouth,server-a,80\n"
+        "west,server-b,60\nsouth,server-b,20\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "main.py",
+            "schedule-match",
+            "M1",
+            "2026-12-15",
+            "10:00",
+            "--team-regions",
+            str(regions),
+            "--ping-table",
+            str(pings),
+        ],
+    )
+
+    cli_main.main()
+    capsys.readouterr()
+
+    assert scheduling.get_schedule("M1")["server"] == "server-b"

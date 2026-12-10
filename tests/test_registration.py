@@ -61,6 +61,8 @@ def test_player_age_must_be_positive_whole_number():
         register_player("P004", "Invalid Age", "T007", 0)
     with pytest.raises(ValueError):
         register_player("P005", "Invalid Age", "T007", "young")
+    with pytest.raises(ValueError, match="whole number"):
+        register_player("P006", "Fractional Age", "T007", 20.5)
 
 
 def test_organisation_is_saved_and_legacy_team_rows_remain_readable():

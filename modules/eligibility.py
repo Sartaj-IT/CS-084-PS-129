@@ -1,13 +1,13 @@
 from datetime import datetime
 
-from modules.registration import list_players, list_teams
+from modules.registration import list_players, list_teams, parse_whole_age
 
 
 def check_age_eligibility(age: int, final_lan: bool = False) -> bool:
     """Check the general or final-LAN minimum age for a player."""
     try:
-        age = int(age)
-    except (TypeError, ValueError):
+        age = parse_whole_age(age)
+    except ValueError:
         return False
     minimum_age = 18 if final_lan else 16
     return age >= minimum_age
@@ -108,7 +108,13 @@ def roster_is_locked(team_id: str) -> bool:
 
 def lock_roster(team_id: str) -> dict:
     """Lock a team roster when the tournament starts."""
-    from modules.registration import TEAMS_CSV, TEAM_FIELDS, _read, _write
+    from modules.registration import (
+        TEAMS_CSV,
+        TEAM_FIELDS,
+        _read,
+        _write,
+        parse_whole_age,
+    )
     rows = _read(TEAMS_CSV)
     for row in rows:
         if row["team_id"] == str(team_id):
@@ -167,12 +173,7 @@ def request_substitute_swap(team_id: str, requested_at: datetime,
         raise ValueError("Only a substitute can be replaced")
     if any(row["player_id"] == replacement_id for row in player_rows):
         raise ValueError("Replacement player is already registered")
-    try:
-        if isinstance(replacement_age, bool):
-            raise ValueError
-        age = int(replacement_age)
-    except (TypeError, ValueError) as exc:
-        raise ValueError("Replacement age must be a whole number") from exc
+    age = parse_whole_age(replacement_age, "Replacement age")
     if age < 16:
         raise ValueError("Players must be at least 16 years old")
 

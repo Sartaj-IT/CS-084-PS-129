@@ -1,8 +1,14 @@
+import os
 from pathlib import Path
 
 
 BASE_DIR = Path(__file__).resolve().parent
-DATA_DIR = BASE_DIR / "data"
+_configured_data_dir = os.environ.get("CS084_DATA_DIR", "").strip()
+DATA_DIR = (
+    Path(_configured_data_dir).expanduser().resolve()
+    if _configured_data_dir
+    else BASE_DIR / "data"
+)
 
 TEAMS_CSV = DATA_DIR / "teams.csv"
 PLAYERS_CSV = DATA_DIR / "players.csv"

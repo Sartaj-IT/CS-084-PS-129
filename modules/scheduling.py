@@ -42,6 +42,51 @@ def _write(rows):
     temp.replace(path)
 
 
+def load_team_regions(path) -> dict[str, str]:
+    """Load supplied team regions from a CSV with team_id and region columns."""
+    with Path(path).open("r", newline="", encoding="utf-8") as file:
+        reader = csv.DictReader(file)
+        if not {"team_id", "region"}.issubset(reader.fieldnames or ()):
+            raise ValueError("Team-region CSV requires team_id and region columns")
+        regions = {}
+        for row in reader:
+            team_id = str(row.get("team_id", "")).strip()
+            region = str(row.get("region", "")).strip()
+            if not team_id or not region:
+                raise ValueError("Team-region CSV contains a blank team ID or region")
+            if team_id in regions:
+                raise ValueError(f"Duplicate team region for {team_id}")
+            regions[team_id] = region
+    return regions
+
+
+def load_regional_ping_table(path) -> dict[str, dict[str, str]]:
+    """Load supplied ping measurements from region, server, ping_ms columns."""
+    with Path(path).open("r", newline="", encoding="utf-8") as file:
+        reader = csv.DictReader(file)
+        required = {"region", "server", "ping_ms"}
+        if not required.issubset(reader.fieldnames or ()):
+            raise ValueError(
+                "Ping CSV requires region, server, and ping_ms columns"
+            )
+        table: dict[str, dict[str, str]] = {}
+        seen = set()
+        for row in reader:
+            region = str(row.get("region", "")).strip()
+            server = str(row.get("server", "")).strip()
+            ping = str(row.get("ping_ms", "")).strip()
+            if not region or not server or not ping:
+                raise ValueError("Ping CSV contains a blank region, server, or ping")
+            key = (region, server)
+            if key in seen:
+                raise ValueError(
+                    f"Duplicate ping measurement for {region} on {server}"
+                )
+            seen.add(key)
+            table.setdefault(region, {})[server] = ping
+    return table
+
+
 def _scheduled_utc(row):
     try:
         local_time = datetime.strptime(

@@ -1,4 +1,5 @@
 import csv
+import re
 from datetime import datetime
 from pathlib import Path
 
@@ -13,6 +14,17 @@ PLAYER_FIELDS = [
     "player_id", "player_name", "team_id", "age", "eligible",
     "role",
 ]
+
+
+def parse_whole_age(value, field_name: str = "Age") -> int:
+    """Parse an integer age without truncating fractional or boolean input."""
+    if isinstance(value, bool):
+        raise ValueError(f"{field_name} must be a whole number")
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and re.fullmatch(r"[+-]?\d+", value.strip()):
+        return int(value.strip())
+    raise ValueError(f"{field_name} must be a whole number")
 
 
 def _ensure_file(path: Path, fields: list[str]) -> None:
@@ -91,12 +103,7 @@ def register_player(player_id: str, player_name: str = None, team_id: str = "",
         raise ValueError("Player ID already exists")
     if not isinstance(role, str) or role.lower().strip() not in {"main", "substitute"}:
         raise ValueError("Player role must be 'main' or 'substitute'")
-    try:
-        if isinstance(age, bool):
-            raise ValueError
-        age = int(age)
-    except (TypeError, ValueError) as exc:
-        raise ValueError("Age must be a whole number") from exc
+    age = parse_whole_age(age)
     if age < 16:
         raise ValueError("Players must be at least 16 years old")
 

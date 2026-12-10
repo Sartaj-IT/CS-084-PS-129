@@ -8,30 +8,31 @@
 
 ## Project overview
 
-A modular, command-line tournament manager that stores tournament records in
-CSV files. The project includes registration and eligibility, weighted seeding
-and group allocation, standings, match and bracket progression, scheduling,
-disputes, penalties, prize calculations, and payout statements.
+This repository is being developed in phases. The current phase delivers a
+Python command-line prototype for the tournament rules implemented so far. It
+covers core registration and eligibility, weighted seeding and groups,
+standings, selected bracket and match operations, penalties, dispute and map
+records, scheduling inputs, and payout calculations. It is not a claim that
+the complete tournament-management system or every BR-01–BR-12 requirement is
+finished.
 
 The program uses only the Python standard library at runtime. `pytest` is used
 for development and validation.
 
-## Features
+By default, runtime CSVs are stored in the repository's `data\` folder. Set
+`CS084_DATA_DIR` to use another directory; this is useful for safe demos and
+isolated CLI workflows without changing project data.
 
-- CSV-backed team and player registration, roster locks, and substitute swaps.
-- BR-02 weighted seeding and deterministic snake-draft group allocation with
-  organisation conflict swaps.
-- Round-robin group standings and configurable tiebreakers.
-- Double-elimination brackets, including the upper finalist's one-map advantage
-  in the best-of-five Grand Final.
-- Lateness and technical-pause tracking, match scheduling limits, and dispute
-  lifecycle management.
-- Persisted penalties, prize splitting, substitute shares, TDS, payout holds,
-  and idempotent payout statements.
+## Current phase
 
-Some assignment rules still need official data or clarification. See
-[Known limitations and clarifications](#known-limitations-and-clarifications)
-and the decision log.
+Implemented modules, CLI commands, and verified rule coverage are described in
+[docs/design_document.md](docs/design_document.md) and summarized requirement
+by requirement in [docs/submission_readiness.md](docs/submission_readiness.md).
+The current-phase boundary is important: several rules have a working core but
+still need official routing data, clarified decisions, or broader integration.
+
+The [decision log](docs/decision_log.md) records assumptions, known limits, and
+questions to resolve before later phases.
 
 ## Project structure
 
@@ -60,7 +61,16 @@ data/
   player_payouts.csv
   team_payout_summaries.csv
 tests/
+examples/
+  generate_demo_data.py
+  run_demo.py
+  demo_data/
 docs/
+  design_document.md
+  design_document.pdf
+  decision_log.md
+  demo_script.md
+  submission_readiness.md
 ```
 
 Additional CSV files for generated seeds, groups, matches, map-result history,
@@ -84,6 +94,29 @@ Run commands from the repository root.
 python main.py --help
 python main.py list-teams
 ```
+
+### Isolated sample tournament
+
+The fictional sample contains 16 teams and five eligible players per team.
+Generate or restore its source CSVs, then run a representative current-phase
+CLI workflow in a temporary directory:
+
+```powershell
+python examples\generate_demo_data.py --overwrite
+python examples\run_demo.py
+```
+
+To keep the generated tournament records for review, pass a new or empty
+directory:
+
+```powershell
+python examples\run_demo.py --data-dir C:\Temp\cs084-demo-data
+```
+
+The script refuses to overwrite a non-empty target. It exercises roster locks,
+weighted seeding, four groups, round-robin results, a map dispute and replay,
+bracket progression, and a final payout. It does not write to the normal
+`data\` directory.
 
 ### Example commands
 
@@ -142,6 +175,17 @@ later map entry. Once an official attribution is available, record the map with
 `--source pause_forfeit --forfeiting-team TEAM_ID`. Bracket-stage replay is
 blocked because changing a completed bracket can change all downstream routes.
 
+Scheduling can use only supplied team-region and regional ping CSVs. The
+team-region file must have `team_id,region` columns; the ping file must have
+`region,server,ping_ms` columns. Pass them together:
+
+```powershell
+python main.py schedule-match MATCH_ID 2026-12-15 10:00 --team-regions regions.csv --ping-table pings.csv
+```
+
+No ping values or team regions are included in the repository. Blank header
+templates are in `examples\demo_data\`.
+
 Create a payout statement. Map counts are comma-separated `player_id=count`
 entries; `--team-map-total` supplies the team's total maps for substitute
 participation:
@@ -153,33 +197,58 @@ python main.py payout T001 200000 15 --final-date 2026-12-10 --player-maps "P001
 Open disputes are checked automatically for payout holds. Use
 `--anti-cheat-review` when an anti-cheat review is open.
 
+The MVP command accepts caller-supplied playoff ratings (not group-stage
+ratings) and prints the equal split and TDS calculation. No player ratings are
+invented or stored in the sample roster:
+
+```powershell
+python main.py mvp --playoff-ratings "P001=18,20;P002=19,19"
+```
+
 ## Test suite
 
 ```powershell
 python -m pytest -v
 ```
 
-## Example tournament workflow
+The full suite also checks help parsing for every CLI subcommand. To rebuild
+the design document PDF with the standard-library renderer:
 
-1. Register teams and players; validate eligibility and lock rosters when the
-   tournament starts.
-2. Seed teams and generate groups.
-3. Initialize standings, record group results, and inspect qualifiers.
-4. Generate the bracket, record match results, and manage disputes or forfeits.
-5. Apply penalties and create a payout statement after placement is final.
+```powershell
+python docs\build_design_pdf.py
+```
 
-The `workflow-status` command reports stage readiness. Bracket generation and
-payout orchestration enforce their prerequisite stages, while lower-level
-module functions remain available for focused testing and integration.
+The verified full run in an isolated project copy completed with **220 passed
+and 1 deprecation warning**. See
+[docs/submission_readiness.md](docs/submission_readiness.md) for the phase
+results and scope limits.
 
-## Known limitations and clarifications
+## Current-phase demonstration
+
+The fictional sample and runner exercise a representative end-to-end path
+without changing the normal `data\` directory. See
+[docs/demo_script.md](docs/demo_script.md) for a five-minute presentation
+script. The runner demonstrates implemented paths; it does not certify
+unimplemented routing, fairness, or final tax decisions.
+
+## FUTURE DEVELOPMENT PLAN
+
+Subsequent phases will complete the remaining tournament rules, use an
+authorized bracket map, strengthen dispute/disqualification recovery, finalize
+scheduling fairness and payout/tax decisions, enforce workflow gates, and
+expand integration testing. Final demonstration recording and submission
+preparation follow those stages. See the roadmap in
+[docs/submission_readiness.md](docs/submission_readiness.md).
+
+## Current phase limitations
 
 - Placement awards total 94% of the stated prize pool. The remaining 6% is left
   unallocated; no distribution has been invented.
 - The project has no supplied official bracket progression map, regional ping
-  table, or team-region dataset. Existing bracket routes cannot be confirmed
-  against an absent official map, and server selection/time-zone fairness need
-  authoritative inputs and definitions.
+  values, or team-region assignments. The CLI accepts caller-supplied ping and
+  region CSVs, but no real values are invented. Existing bracket routes cannot
+  be confirmed against an absent official map, and timezone fairness needs an
+  authoritative metric and team time zones.
 - Individual map outcomes and replay attempts are persisted in
   `map_results.csv`. Lateness at 15 minutes automatically awards map one to the
   opponent. An over-limit pause requires an identified forfeiting team; an
@@ -193,6 +262,13 @@ module functions remain available for focused testing and integration.
   interact across organisation/player settlements, needs assignment
   clarification. TDS is calculated from gross player winnings; team fines are
   deducted from distributable winnings, not the taxable base.
+- The assignment does not explicitly say whether TDS above the INR 10,000
+  threshold applies to the whole winner share or only the excess. Current code
+  taxes the whole share when it is strictly above INR 10,000.
+- BR-12's strict stage order needs clarification for live events that can occur
+  during earlier stages. Current gates check completed groups, bracket
+  completion, open disputes and disqualification before payout, but do not
+  prevent every lower-level API from running out of order.
 - MVP callers must provide playoff ratings only. The source stage of ratings is
   not represented in the current input format.
 - Equal-map-count player selection is deterministic by player ID. The
@@ -200,8 +276,9 @@ module functions remain available for focused testing and integration.
 - Player/module ownership needs confirmation by the team; no individual
   contributions are inferred.
 - **5-minute demo video:** `[Add the team's actual video link here]`. No video
-  link is claimed until the team records and uploads the demonstration.
+  link is claimed; recording and upload are submission-preparation work.
 
 See [docs/design_document.md](docs/design_document.md),
 [docs/decision_log.md](docs/decision_log.md), and
-[docs/demo_script.md](docs/demo_script.md).
+[docs/demo_script.md](docs/demo_script.md), plus the phase completion report
+and future roadmap in [docs/submission_readiness.md](docs/submission_readiness.md).

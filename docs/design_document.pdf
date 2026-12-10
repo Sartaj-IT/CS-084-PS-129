@@ -1,0 +1,660 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [5 0 R 7 0 R 9 0 R 11 0 R 13 0 R] /Count 5 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Title (CS-084-PS-129 Design Document) /Producer (CS-084-PS-129 standard-library PDF builder) >>
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 6 0 R >>
+endobj
+6 0 obj
+<< /Length 2549 >>
+stream
+BT
+/F1 9 Tf
+50 786 Td
+12 TL
+() Tj
+T*
+(DESIGN DOCUMENT) Tj
+T*
+() Tj
+T*
+(Design Document) Tj
+T*
+() Tj
+T*
+() Tj
+T*
+(PROJECT) Tj
+T*
+() Tj
+T*
+(Project) Tj
+T*
+() Tj
+T*
+(CS-084-PS-129 - Esports Tournament Bracket, Seeding and Prize Split Engine) Tj
+T*
+(with Penalties) Tj
+T*
+() Tj
+T*
+() Tj
+T*
+(ARCHITECTURE) Tj
+T*
+() Tj
+T*
+(Architecture) Tj
+T*
+() Tj
+T*
+(The application is a Python command-line program. main.py parses commands) Tj
+T*
+(and calls focused functions from modules/. Modules own tournament rules;) Tj
+T*
+(config.py provides paths to CSV persistence. By default, data is stored in) Tj
+T*
+(data/; CS084_DATA_DIR provides a per-process override for isolated) Tj
+T*
+(workflows. The program has no web server, database server, or graphical) Tj
+T*
+(interface.) Tj
+T*
+() Tj
+T*
+() Tj
+T*
+(A. WORK COMPLETED IN THE CURRENT PHASE) Tj
+T*
+() Tj
+T*
+(A. Work completed in the current phase) Tj
+T*
+() Tj
+T*
+(The current phase provides a working, testable command-line prototype. It is) Tj
+T*
+(not the completed tournament-management system. Feature statements below) Tj
+T*
+(describe code that exists; the BR table and limitations identify behavior that) Tj
+T*
+(still needs implementation, official data, or clarification.) Tj
+T*
+() Tj
+T*
+() Tj
+T*
+(MODULE RESPONSIBILITIES) Tj
+T*
+() Tj
+T*
+(Module responsibilities) Tj
+T*
+() Tj
+T*
+(Module | Responsibility) Tj
+T*
+(registration.py | Team/player CSV registration and lookup) Tj
+T*
+(eligibility.py | Age, roster, roster-lock and substitute-swap validation) Tj
+T*
+(seeding.py | Manual, ranking, performance and weighted seeds) Tj
+T*
+(groups.py | Snake draft, organisation conflict resolution and pairings) Tj
+T*
+(standings.py | Group results, points, tiebreakers and qualifiers) Tj
+T*
+(matches.py | Match records, normal results, forfeits and downstream updates) Tj
+T*
+(bracket.py | Double-elimination bracket generation and implemented progression) Tj
+T*
+(forfeits.py | Lateness and technical-pause rule events) Tj
+T*
+(map_results.py | Append-only map outcomes, series aggregation and safe replay handling) Tj
+T*
+(scheduling.py | Match scheduling, supplied ping CSV selection, rest and daily slot limits) Tj
+T*
+(disputes.py | Filing, review, decisions, persistence and dependency blocking) Tj
+T*
+(penalties.py | Penalty audit log, fines, warnings, late-roster and DQ state) Tj
+T*
+(prize_distribution.py | Placement awards, organisation/player split, TDS and payout orchestration) Tj
+T*
+(reports.py | CSV payout persistence and reporting helpers) Tj
+T*
+() Tj
+T*
+() Tj
+T*
+ET
+BT
+/F1 8 Tf
+520 34 Td
+(Page 1 of 5) Tj
+ET
+endstream
+endobj
+7 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 8 0 R >>
+endobj
+8 0 obj
+<< /Length 3884 >>
+stream
+BT
+/F1 9 Tf
+50 786 Td
+12 TL
+(CURRENT-PHASE BR-01-BR-12 COVERAGE) Tj
+T*
+() Tj
+T*
+(Current-phase BR-01-BR-12 coverage) Tj
+T*
+() Tj
+T*
+(Rule | Current-phase implementation) Tj
+T*
+(BR-01 Eligibility | Registration, minimum-age and roster checks, roster locking, substitute swaps,) Tj
+T*
+(and automatic forfeits for under-strength teams are implemented. Tournament start is represented by) Tj
+T*
+(roster locking.) Tj
+T*
+(BR-02 Seeding | Weighted scoring, snake groups, deterministic organisation conflict swaps, and input) Tj
+T*
+(validation are implemented and tested.) Tj
+T*
+(BR-03 Group stage | BO2 result validation, one round-robin pairing per team pair, 3/1/0 scoring, 0-2) Tj
+T*
+(forfeits, tiebreakers, and placement classification are implemented and tested.) Tj
+T*
+(BR-04 Double elimination | Bracket generation/progression and the Grand Final map advantage are) Tj
+T*
+(implemented. Official loser routes and downstream correction are not verified without the official) Tj
+T*
+(bracket map.) Tj
+T*
+(BR-05 Forfeits | Lateness and technical-pause thresholds are connected to map/match results. An) Tj
+T*
+(unattributed pause forfeit blocks later map entry pending an authorized team attribution.) Tj
+T*
+(BR-06 Penalties | Warnings/fines, late-roster deductions, cheating DQ state, payout prevention, and) Tj
+T*
+(group-standings recalculation are implemented. Existing completed bracket results are not fully) Tj
+T*
+(rebuilt after DQ.) Tj
+T*
+(BR-07 Scheduling | Supplied region/ping CSVs can select a server; rest and daily slot limits are) Tj
+T*
+(enforced. No official input dataset, fairness metric, or full dependency/seed batch scheduler is) Tj
+T*
+(included.) Tj
+T*
+(BR-08 Disputes | Filing/review/decision state, dependency blocking, and audited group-map replay) Tj
+T*
+(before bracket generation are implemented. Bracket replay is blocked.) Tj
+T*
+(BR-09 Prizes | Placement awards, zero group-exit awards, and tied MVP bonus calculation are) Tj
+T*
+(implemented. The 6% remainder is left unallocated; MVP ratings are caller-supplied and MVP payout) Tj
+T*
+(persistence is not integrated into the final team statement.) Tj
+T*
+(BR-10 Team split | Organization cap, map-count selection, and substitute half-share at 30%) Tj
+T*
+(participation are implemented. Ordering against BR-12 still needs clarification.) Tj
+T*
+(BR-11 Taxes | Decimal-based TDS/payout calculations keep gross taxable winnings separate from fines,) Tj
+T*
+(schedule payouts 30 days after the final, and support dispute/anti-cheat holds. Tax threshold) Tj
+T*
+(interpretation and organization tax treatment remain open.) Tj
+T*
+(BR-12 Precedence | Workflow status and key bracket/payout gates exist. Not every lower-level API is) Tj
+T*
+(restricted to a single strict linear sequence.) Tj
+T*
+() Tj
+T*
+() Tj
+T*
+(DATA HANDLING AND CLI) Tj
+T*
+() Tj
+T*
+(Data handling and CLI) Tj
+T*
+() Tj
+T*
+(CSV files store team/player records and generated tournament state. Files are) Tj
+T*
+(created under data/ by default; CS084_DATA_DIR allows isolated execution.) Tj
+T*
+(Existing team rows with no organisation field remain readable. The demo uses) Tj
+T*
+(fictional team/player data and a separate data directory; tests use temporary) Tj
+T*
+(CSV paths. Core persistence includes teams, players, penalties, payout rows,) Tj
+T*
+(seeds, groups, standings, matches, map attempts, brackets, schedules, and) Tj
+T*
+(disputes.) Tj
+T*
+() Tj
+T*
+(main.py exposes command groups for registration/eligibility, seeding/groups,) Tj
+T*
+(standings, matches/brackets, map events/disputes, scheduling, penalties,) Tj
+T*
+(payouts/reports, and workflow status. python main.py --help and subcommand) Tj
+T*
+(help parsing are covered by tests. The command interface is intended for) Tj
+T*
+(development and integration, not as evidence that all tournament operations) Tj
+T*
+(are finalized.) Tj
+T*
+() Tj
+T*
+() Tj
+T*
+ET
+BT
+/F1 8 Tf
+520 34 Td
+(Page 2 of 5) Tj
+ET
+endstream
+endobj
+9 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 10 0 R >>
+endobj
+10 0 obj
+<< /Length 3657 >>
+stream
+BT
+/F1 9 Tf
+50 786 Td
+12 TL
+(DATA FLOW) Tj
+T*
+() Tj
+T*
+(Data flow) Tj
+T*
+() Tj
+T*
+(1. main.py validates CLI syntax and calls registration/eligibility functions.) Tj
+T*
+(2. Seed and group modules read teams and seed records, validate them, then) Tj
+T*
+(   persist their generated results.) Tj
+T*
+(3. Group and bracket results are written to match records and passed to) Tj
+T*
+(   standings or bracket progression code.) Tj
+T*
+(4. Penalties and disputes are persisted to CSV; their state affects match) Tj
+T*
+(   progression and payout holds.) Tj
+T*
+(5. Final placement/prize inputs flow through the payout orchestrator. Gross) Tj
+T*
+(   winnings, fines, distributable money, taxable player winnings, TDS and net) Tj
+T*
+(   payouts remain separate values.) Tj
+T*
+() Tj
+T*
+() Tj
+T*
+(ALGORITHMS AND RULE HANDLING) Tj
+T*
+() Tj
+T*
+(Algorithms and rule handling) Tj
+T*
+() Tj
+T*
+(* BR-02 seeding: 0.6 * rating_rank_points + 0.4 * qualifier_points.) Tj
+T*
+(  Scores sort descending, then team ID. Four groups use the repeating snake) Tj
+T*
+(  pattern. Organisation keys are whitespace-normalized and case-insensitive.) Tj
+T*
+(  Conflict resolution explores deterministic swaps that reduce existing) Tj
+T*
+(  conflicts without adding a conflict in either affected group.) Tj
+T*
+(* Group standings: wins/draws/losses award 3/1/0. Tiebreakers use overall) Tj
+T*
+(  points, head-to-head points, head-to-head map difference, overall map) Tj
+T*
+(  difference, maps won, and seed. Team ID is a final deterministic fallback.) Tj
+T*
+(* Grand Final: the upper-bracket finalist starts with a one-map advantage.) Tj
+T*
+(  The match is represented as actual map wins; a lower-bracket finalist must) Tj
+T*
+(  win three maps. The legacy GF2 row remains not_required for CSV/API) Tj
+T*
+(  compatibility.) Tj
+T*
+(* Lateness and pauses: lateness outcomes are <15: no forfeit, 15-29:) Tj
+T*
+(  map-one forfeit, 30+: series forfeit. The 15-minute outcome is recorded as) Tj
+T*
+(  map one's actual winner/forfeiting team. Pause time is accumulated by map;) Tj
+T*
+(  exceeding 10 minutes on one map or recording a fourth series pause marks a) Tj
+T*
+(  map forfeit. If the responsible team is not known, later map entry is blocked) Tj
+T*
+(  until the official attribution is recorded.) Tj
+T*
+(* Map results and disputes: current map results are derived from an) Tj
+T*
+(  append-only attempt ledger; superseded attempts remain auditable. Complete) Tj
+T*
+(  group BO2 and bracket series outcomes are assembled from map winners. An) Tj
+T*
+(  upheld group-map dispute supersedes the disputed map and all later maps, then) Tj
+T*
+(  requires real replay results before standings are updated. This is limited to) Tj
+T*
+(  before bracket generation; downstream bracket replay is rejected.) Tj
+T*
+(* Payout: fines reduce money available for distribution before player) Tj
+T*
+(  splitting. TDS uses gross player winnings so fines do not reduce the taxable) Tj
+T*
+(  base. Payout rows are upserted by team/player natural key to avoid duplicate) Tj
+T*
+(  rows when a payout command is repeated. The implementation applies TDS to) Tj
+T*
+(  the entire share when it is strictly above INR 10,000; whether only the) Tj
+T*
+(  excess should be taxed needs faculty confirmation.) Tj
+T*
+(* Server selection: CLI scheduling can load team regions \(team_id,region\)) Tj
+T*
+(  and pings \(region,server,ping_ms\) from user-supplied CSVs. The server with) Tj
+T*
+(  the lowest two-team average ping is selected; ties are broken by server name.) Tj
+T*
+(  The repository contains templates only, not invented measurements.) Tj
+T*
+() Tj
+T*
+() Tj
+T*
+(ERROR HANDLING) Tj
+T*
+ET
+BT
+/F1 8 Tf
+520 34 Td
+(Page 3 of 5) Tj
+ET
+endstream
+endobj
+11 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 12 0 R >>
+endobj
+12 0 obj
+<< /Length 2994 >>
+stream
+BT
+/F1 9 Tf
+50 786 Td
+12 TL
+() Tj
+T*
+(Error handling) Tj
+T*
+() Tj
+T*
+(Invalid IDs, scores, timestamps, roster changes, percentages, and monetary) Tj
+T*
+(values raise clear ValueError or KeyError exceptions. File writes use) Tj
+T*
+(temporary files where the module supports atomic replacement. Multi-file) Tj
+T*
+(transaction behavior is limited; errors are raised rather than converted to) Tj
+T*
+(success-shaped results.) Tj
+T*
+() Tj
+T*
+() Tj
+T*
+(TESTING PERFORMED) Tj
+T*
+() Tj
+T*
+(Testing performed) Tj
+T*
+() Tj
+T*
+(The tests/ suite uses pytest and temporary CSV paths for module tests. Tests) Tj
+T*
+(cover weighted seeding, organisation conflict swaps, roster rules, standings) Tj
+T*
+(and circular tiebreaks, bracket progression, exact lateness/pause thresholds,) Tj
+T*
+(map replay, disputes, penalty persistence, payout thresholds, holds, repeated) Tj
+T*
+(payout execution, and help parsing for every CLI subcommand. The isolated demo) Tj
+T*
+(runner provides a CLI-level synthetic tournament check.) Tj
+T*
+() Tj
+T*
+(The verified full run was 220 passed, 1 deprecation warning in an isolated) Tj
+T*
+(project copy. The synthetic CLI runner completed and produced champion) Tj
+T*
+(DEMO01 with a payout statement. See the phase completion report <submission_readiness.md>) Tj
+T*
+(for the run details.) Tj
+T*
+() Tj
+T*
+() Tj
+T*
+(CURRENT PHASE LIMITATIONS) Tj
+T*
+() Tj
+T*
+(Current phase limitations) Tj
+T*
+() Tj
+T*
+(The official loser-route bracket map, real ping/region inputs and timezone) Tj
+T*
+(fairness definition were not present in the repository. Third-place group) Tj
+T*
+(teams are classified as lower entrants but are not assigned to a lower-bracket) Tj
+T*
+(slot without the official route map. Group-map replay is supported only before) Tj
+T*
+(bracket generation; bracket replay and downstream route correction remain) Tj
+T*
+(blocked rather than simulated. A cheating disqualification recalculates group) Tj
+T*
+(standings and prevents payment, but does not rebuild already completed bracket) Tj
+T*
+(results. Unattributed pause forfeits require an official team attribution) Tj
+T*
+(before map progression.) Tj
+T*
+() Tj
+T*
+(The scheduler accepts supplied region/ping CSVs and enforces rest and slot) Tj
+T*
+(limits, but there is no automated batch scheduler that orders all matches by) Tj
+T*
+(bracket dependency and seed. Fairness across time zones also requires a) Tj
+T*
+(faculty-defined measure and team time-zone data. The placement percentages) Tj
+T*
+(leave 6% unallocated. Workflow checks gate bracket generation and payout, but) Tj
+T*
+(do not force every lower-level API through a single linear lifecycle because) Tj
+T*
+(live penalties and disputes can occur in earlier stages. Payout treatment of) Tj
+T*
+(the organization share and strict BR-12 order need confirmation. See) Tj
+T*
+(decision_log.md.) Tj
+T*
+() Tj
+T*
+() Tj
+T*
+(B. WORK REMAINING FOR FUTURE PHASES) Tj
+T*
+() Tj
+T*
+(B. Work remaining for future phases) Tj
+T*
+() Tj
+T*
+() Tj
+T*
+ET
+BT
+/F1 8 Tf
+520 34 Td
+(Page 4 of 5) Tj
+ET
+endstream
+endobj
+13 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 14 0 R >>
+endobj
+14 0 obj
+<< /Length 2016 >>
+stream
+BT
+/F1 9 Tf
+50 786 Td
+12 TL
+(FUTURE DEVELOPMENT PLAN) Tj
+T*
+() Tj
+T*
+(FUTURE DEVELOPMENT PLAN) Tj
+T*
+() Tj
+T*
+(1. Complete remaining rule behavior against approved assignment decisions and) Tj
+T*
+(   preserve a test for each boundary and integration path.) Tj
+T*
+(2. Obtain the official bracket map, then finalize entrant placement, loser) Tj
+T*
+(   routing, deterministic bracket reconstruction, and downstream updates.) Tj
+T*
+(3. Extend dispute and cheating-DQ handling to safely correct completed) Tj
+T*
+(   bracket matches and dependent outcomes.) Tj
+T*
+(4. Receive official region/ping/time-zone inputs and the fairness definition;) Tj
+T*
+(   complete dependency/seed-aware scheduling and fairness validation.) Tj
+T*
+(5. Finalize placement remainder, MVP payout persistence, organization/player) Tj
+T*
+(   settlement order, substitute allocation, TDS basis, and payout holds after) Tj
+T*
+(   faculty clarification.) Tj
+T*
+(6. Strengthen workflow enforcement across CLI and module APIs without) Tj
+T*
+(   blocking legitimate live-event updates.) Tj
+T*
+(7. Add integration and edge-case tests for finalized decisions and run) Tj
+T*
+(   regression tests against isolated data.) Tj
+T*
+(8. Record the final demonstration, verify deployment/submission instructions,) Tj
+T*
+(   confirm team ownership details, and prepare the final submission package.) Tj
+T*
+() Tj
+T*
+(These are planned future activities, not claims of completed current-phase) Tj
+T*
+(work.) Tj
+T*
+() Tj
+T*
+() Tj
+T*
+(MODULE OWNERSHIP) Tj
+T*
+() Tj
+T*
+(Module ownership) Tj
+T*
+() Tj
+T*
+(Module/area | Owner) Tj
+T*
+(Registration and eligibility | Confirm with team) Tj
+T*
+(Seeding and groups | Confirm with team) Tj
+T*
+(Standings, matches and bracket | Confirm with team) Tj
+T*
+(Scheduling and disputes | Confirm with team) Tj
+T*
+(Penalties and payouts | Confirm with team) Tj
+T*
+(Documentation/demo | Confirm with team) Tj
+T*
+() Tj
+T*
+(No ownership or contribution is attributed without confirmation.) Tj
+T*
+ET
+BT
+/F1 8 Tf
+520 34 Td
+(Page 5 of 5) Tj
+ET
+endstream
+endobj
+xref
+0 15
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000147 00000 n 
+0000000244 00000 n 
+0000000359 00000 n 
+0000000485 00000 n 
+0000003085 00000 n 
+0000003211 00000 n 
+0000007146 00000 n 
+0000007273 00000 n 
+0000010982 00000 n 
+0000011110 00000 n 
+0000014156 00000 n 
+0000014284 00000 n 
+trailer
+<< /Size 15 /Root 1 0 R /Info 4 0 R >>
+startxref
+16352
+%%EOF

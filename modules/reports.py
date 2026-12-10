@@ -1,7 +1,7 @@
 from modules.registration import list_players, list_teams
 from modules.penalties import get_team_penalty
 from datetime import datetime, timedelta
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from modules.prize_distribution import calculate_tds
 import csv
@@ -152,25 +152,51 @@ def tournament_summary() -> dict:
 def mvp_bonus(player_ratings: dict[str, list[Decimal] | list[float] | list[int]],
               bonus: Decimal | int | float | str = Decimal("100000")) -> dict:
     """Award the ₹1,00,000 MVP bonus, equally splitting tied averages."""
-    bonus = (
-        bonus if isinstance(bonus, Decimal)
-        else Decimal(str(bonus))
-    )
+    try:
+        bonus = bonus if isinstance(bonus, Decimal) else Decimal(str(bonus))
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise ValueError("MVP bonus must be a finite non-negative amount") from exc
+    if not bonus.is_finite() or bonus < 0:
+        raise ValueError("MVP bonus must be a finite non-negative amount")
     bonus = bonus.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
     if not player_ratings:
         return {"winners": [], "bonus": bonus, "payout_per_player": Decimal("0"),
                 "tds": {}}
 
     averages = {}
-    for player_id, ratings in player_ratings.items():
+    for raw_player_id, ratings in player_ratings.items():
+        player_id = str(raw_player_id).strip()
+        if not player_id:
+            raise ValueError("MVP player IDs cannot be blank")
+        if not isinstance(ratings, (list, tuple)):
+            raise ValueError("Each MVP player must have a sequence of ratings")
         if not ratings:
-            averages[player_id] = Decimal("-1")
             continue
-        averages[player_id] = sum(
-            (rating if isinstance(rating, Decimal) else Decimal(str(rating))
-             for rating in ratings),
-            Decimal("0"),
-        ) / Decimal(len(ratings))
+        normalized_ratings = []
+        for rating in ratings:
+            try:
+                score = rating if isinstance(rating, Decimal) else Decimal(str(rating))
+            except (InvalidOperation, TypeError, ValueError) as exc:
+                raise ValueError(
+                    f"MVP rating for {player_id} must be a finite number"
+                ) from exc
+            if not score.is_finite():
+                raise ValueError(
+                    f"MVP rating for {player_id} must be a finite number"
+                )
+            normalized_ratings.append(score)
+        if normalized_ratings:
+            averages[player_id] = sum(
+                normalized_ratings, Decimal("0")
+            ) / Decimal(len(normalized_ratings))
+
+    if not averages:
+        return {
+            "winners": [],
+            "bonus": bonus,
+            "payout_per_player": Decimal("0"),
+            "tds": {},
+        }
 
     highest = max(averages.values())
     winners = sorted(player_id for player_id, average in averages.items()

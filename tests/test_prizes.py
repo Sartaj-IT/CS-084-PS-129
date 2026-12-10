@@ -58,6 +58,37 @@ def test_mvp_tie_splits_bonus_equally():
     assert result["payout_per_player"] == Decimal("50000")
 
 
+def test_mvp_ignores_players_without_playoff_ratings():
+    result = mvp_bonus({"P1": [], "P2": [20, 22]})
+    assert result["winners"] == ["P2"]
+    assert result["payout_per_player"] == Decimal("100000")
+
+
+def test_mvp_rejects_non_finite_rating():
+    with pytest.raises(ValueError, match="finite number"):
+        mvp_bonus({"P1": [Decimal("NaN")]})
+
+
+def test_mvp_cli_accepts_explicit_playoff_rating_lists(monkeypatch, capsys):
+    import sys
+    import main as cli_main
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "main.py",
+            "mvp",
+            "--playoff-ratings",
+            "P1=18,20;P2=19,19",
+        ],
+    )
+
+    cli_main.main()
+
+    assert "'winners': ['P1', 'P2']" in capsys.readouterr().out
+
+
 def test_share_exactly_10000_has_no_tds():
     result = calculate_tds("10000")
     assert result["tds"] == Decimal("0")

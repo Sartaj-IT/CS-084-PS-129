@@ -1,0 +1,17 @@
+team_id,team_name,sport,city,registered,roster_locked,substitute_swaps,organisation
+DEMO01,Sample Team 01,Esports,Sample City,true,false,0,Sample Organisation 01
+DEMO02,Sample Team 02,Esports,Sample City,true,false,0,Sample Organisation 02
+DEMO03,Sample Team 03,Esports,Sample City,true,false,0,Sample Organisation 03
+DEMO04,Sample Team 04,Esports,Sample City,true,false,0,Sample Organisation 04
+DEMO05,Sample Team 05,Esports,Sample City,true,false,0,Sample Organisation 05
+DEMO06,Sample Team 06,Esports,Sample City,true,false,0,Sample Organisation 06
+DEMO07,Sample Team 07,Esports,Sample City,true,false,0,Sample Organisation 07
+DEMO08,Sample Team 08,Esports,Sample City,true,false,0,Sample Organisation 08
+DEMO09,Sample Team 09,Esports,Sample City,true,false,0,Sample Organisation 09
+DEMO10,Sample Team 10,Esports,Sample City,true,false,0,Sample Organisation 10
+DEMO11,Sample Team 11,Esports,Sample City,true,false,0,Sample Organisation 11
+DEMO12,Sample Team 12,Esports,Sample City,true,false,0,Sample Organisation 12
+DEMO13,Sample Team 13,Esports,Sample City,true,false,0,Sample Organisation 13
+DEMO14,Sample Team 14,Esports,Sample City,true,false,0,Sample Organisation 14
+DEMO15,Sample Team 15,Esports,Sample City,true,false,0,Sample Organisation 15
+DEMO16,Sample Team 16,Esports,Sample City,true,false,0,Sample Organisation 16

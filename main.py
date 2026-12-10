@@ -1,7 +1,7 @@
 
 import argparse
 from datetime import datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from modules.registration import register_team, register_player, list_teams
 from modules.eligibility import (
@@ -21,7 +21,12 @@ from modules.prize_distribution import (
     orchestrate_team_payout,
     summarize_prize_pool,
 )
-from modules.reports import tournament_summary, team_report, build_payout_report
+from modules.reports import (
+    build_payout_report,
+    mvp_bonus,
+    team_report,
+    tournament_summary,
+)
 from modules.seeding import (
     assign_manual_seed,
     seed_by_ranking,
@@ -66,6 +71,8 @@ from modules.disputes import (
 
 # Module 7: Match Scheduling
 from modules.scheduling import (
+    load_regional_ping_table,
+    load_team_regions,
     schedule_match,
     get_schedule,
     list_schedule,
@@ -125,6 +132,13 @@ def build_parser() -> argparse.ArgumentParser:
     # Prize distribution
     prizes = sub.add_parser("prizes")
     prizes.add_argument("pool", type=Decimal)
+
+    mvp = sub.add_parser("mvp")
+    mvp.add_argument(
+        "--playoff-ratings",
+        required=True,
+        help="Semicolon-separated player_id=rating,rating entries",
+    )
 
     tds = sub.add_parser("tds")
     tds.add_argument("share", type=Decimal)
@@ -372,6 +386,8 @@ def build_parser() -> argparse.ArgumentParser:
     sched.add_argument("--venue", default="")
     sched.add_argument("--timezone", default="Asia/Kolkata")
     sched.add_argument("--notes", default="")
+    sched.add_argument("--team-regions", default=None)
+    sched.add_argument("--ping-table", default=None)
 
     show_s = sub.add_parser("show-schedule")
     show_s.add_argument("match_id")
@@ -435,6 +451,25 @@ def main() -> None:
 
     elif args.command == "prizes":
         print(summarize_prize_pool(args.pool))
+
+    elif args.command == "mvp":
+        player_ratings = {}
+        for entry in args.playoff_ratings.split(";"):
+            if "=" not in entry:
+                raise ValueError(
+                    "Playoff ratings must use player_id=rating,rating entries"
+                )
+            player_id, raw_ratings = entry.split("=", 1)
+            player_id = player_id.strip()
+            if not player_id or player_id in player_ratings:
+                raise ValueError("Playoff ratings contain a blank or duplicate player ID")
+            try:
+                player_ratings[player_id] = [
+                    Decimal(value.strip()) for value in raw_ratings.split(",")
+                ]
+            except (InvalidOperation, ValueError) as exc:
+                raise ValueError("Playoff ratings must be numeric") from exc
+        print(mvp_bonus(player_ratings))
 
     elif args.command == "tds":
         print(calculate_tds(args.share))
@@ -773,6 +808,14 @@ def main() -> None:
             venue=args.venue,
             timezone=args.timezone,
             notes=args.notes,
+            team_regions=(
+                load_team_regions(args.team_regions)
+                if args.team_regions is not None else None
+            ),
+            regional_ping_table=(
+                load_regional_ping_table(args.ping_table)
+                if args.ping_table is not None else None
+            ),
         ))
 
     elif args.command == "show-schedule":

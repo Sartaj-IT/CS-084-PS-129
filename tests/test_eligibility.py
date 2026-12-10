@@ -25,6 +25,11 @@ def test_general_minimum_age_is_16():
     assert check_age_eligibility(15) is False
 
 
+def test_fractional_age_is_not_truncated_to_meet_minimum_age():
+    assert check_age_eligibility(16.9) is False
+    assert check_age_eligibility("17.5") is False
+
+
 def test_final_lan_minimum_age_is_18():
     assert check_age_eligibility(18, final_lan=True) is True
     assert check_age_eligibility(17, final_lan=True) is False
@@ -134,6 +139,23 @@ def test_substitute_swap_at_exactly_24_hours_is_allowed():
     )
     assert result["swap_number"] == 1
     assert check_team_eligibility("T6")["substitutes"] == 1
+
+
+def test_substitute_swap_rejects_fractional_replacement_age():
+    register_team("T12", "Age Validation")
+    register_player("S0", "Sub 0", "T12", 20, role="substitute")
+    requested = datetime(2026, 4, 1, 12)
+
+    with pytest.raises(ValueError, match="whole number"):
+        request_substitute_swap(
+            "T12",
+            requested,
+            requested + timedelta(hours=24),
+            outgoing_substitute_id="S0",
+            replacement_player_id="S1",
+            replacement_player_name="Sub 1",
+            replacement_age=20.5,
+        )
 
 
 def test_final_lan_counts_only_players_at_least_18():

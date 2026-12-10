@@ -1,102 +1,113 @@
 # Five-Minute Demo Script
 
-This script describes a live demonstration of the current CLI. Run commands
-from the repository root. Use a clean copy of the project or unique `DEMO`
-IDs; do not overwrite tournament CSV data. The commands below are examples,
-not captured output.
+This script presents the **current phase only**. It demonstrates the
+implemented sample workflow; it does not claim that every rule or the complete
+tournament-management system is finished.
 
-## 0:00–0:40 — Project and CLI
+## Preparation
+
+Use the synthetic dataset only. It has 16 fictional teams and 80 eligible main
+players; it does not represent the official team roster.
 
 ```powershell
+python examples\generate_demo_data.py --overwrite
+python examples\run_demo.py --data-dir C:\Temp\cs084-demo-recording
+```
+
+The destination must be new or empty. The demo runner refuses to overwrite a
+non-empty directory. It uses `CS084_DATA_DIR` internally and does not change
+the project's normal `data\` state. The sample tournament completes weighted
+seeding, four groups, round-robin results, a map dispute and replay, an
+eight-team bracket, and a champion payout.
+
+The verified runner output named `DEMO01` as champion and printed a final
+payout statement. The teams, results, ratings, and payout inputs are synthetic;
+this is an integration demonstration, not official tournament data.
+
+For the recording, inspect the completed data without rerunning the setup:
+
+```powershell
+$env:CS084_DATA_DIR = "C:\Temp\cs084-demo-recording"
 python main.py --help
+python main.py workflow-status
+```
+
+## 0:00–0:35 — Project structure and CLI
+
+Show `README.md`, the `modules\` layout and `python main.py --help`. Explain
+that this is a Python 3.10+ command-line application using CSV persistence.
+Point out that the sample data is synthetic and that `CS084_DATA_DIR` isolates
+the run from production/project CSVs.
+
+## 0:35–1:15 — Registration and eligibility (BR-01)
+
+```powershell
 python main.py list-teams
+python main.py check-team DEMO01
 ```
 
-Explain the modular CLI and CSV persistence.
+Show the five-player roster in `examples\demo_data\players.csv` and explain
+the age, roster-lock, substitute and forfeiture checks. The demo run has locked
+all rosters before seeding.
 
-## 0:40–1:30 — Registration and BR-01
-
-```powershell
-python main.py register-team DEMO1 "Demo Falcons" --sport Esports --city Pune --organisation "North Esports"
-python main.py register-player DEMO1P1 "Player One" DEMO1 20 --role main
-python main.py check-team DEMO1
-```
-
-Explain age and roster checks. In a prepared demo dataset, register the
-remaining four main players before showing a successful five-player check.
-
-## 1:30–2:10 — Weighted seeding and snake allocation
-
-With a prepared 16-team dataset, seed using corresponding IDs:
+## 1:15–2:00 — Weighted seeding and groups (BR-02)
 
 ```powershell
-python main.py seed-weighted --ratings "DEMO1=90,DEMO2=80" --qualifier-points "DEMO1=70,DEMO2=100"
-python main.py generate-groups --group-size 4 --num-groups 4
+python main.py list-seeds
 python main.py list-groups
 ```
 
-Explain the 60/40 score and deterministic organisation conflict swaps. For a
-full four-group demonstration, prepare all 16 teams and matching score entries
-before recording.
+Explain the 60/40 rating/qualifier score and the 16-team, four-group snake
+draft. Organisation values are fictional and distinct; conflict resolution is
+covered by automated tests, not by fabricated sample conflicts.
 
-## 2:10–3:10 — Match and bracket progression
+## 2:00–3:00 — Group maps and dispute replay (BR-03, BR-05, BR-08)
 
-Use the prepared bracket's ready match IDs:
+```powershell
+python main.py list-map-results DEMO-G-01
+python main.py list-disputes --match DEMO-G-01
+python main.py show-dispute DISPUTE_ID
+```
+
+Explain that the disputed map has both the superseded result and replay attempt
+in the CSV audit history. The standings use the actual replayed map outcomes.
+An upheld group replay is allowed before bracket generation; bracket replay is
+blocked because no official downstream correction map was supplied.
+
+## 3:00–4:00 — Bracket and workflow
 
 ```powershell
 python main.py show-bracket
-python main.py advance-bracket UB-R1-M1 TEAM_ID --score-a 2 --score-b 1
+python main.py workflow-status
 ```
 
-Explain upper/lower progression and the upper finalist's one-map advantage in
-the Grand Final. The exact loser routes should be compared with the official
-assignment map when provided.
+Show how results populate ready matches and how the upper finalist has a
+one-map Grand Final advantage. Identify that the group-stage third-place teams
+are exposed as unrouted lower entrants because the assignment's official
+loser-route map is absent.
 
-## 3:10–4:00 — Map outcomes and upheld dispute replay
-
-For a prepared scheduled group match:
+## 4:00–5:00 — Current-phase payout and next phase
 
 ```powershell
-python main.py record-map-result MATCH_ID 1 TEAM_A
-python main.py record-map-result MATCH_ID 2 TEAM_B
-python main.py create-dispute MATCH_ID TEAM_A "Review map one" --map-number 1
-python main.py review-dispute DISPUTE_ID
-python main.py uphold-dispute DISPUTE_ID ADMIN
-python main.py record-map-result MATCH_ID 1 TEAM_B --source replay
-python main.py record-map-result MATCH_ID 2 TEAM_B --source replay
+python main.py team-report DEMO01
+python main.py prizes 5000000
 ```
 
-Explain the 30-minute filing deadline, append-only attempt history and that
-the replay's real map results—not a fabricated correction—recalculate group
-standings. Bracket-stage replay is deliberately blocked because downstream
-routes cannot safely be recomputed without the official bracket map.
+Explain the organisation cap, top-five player map selection, substitute
+weighting, gross-based TDS, fines-before-splitting and 30-day payout timing.
+The listed placement percentages allocate 94%; the remaining 6% is shown but
+not distributed. Close by stating that these payout paths are implemented
+with known tax/order ambiguities, then preview the future roadmap in
+`docs\submission_readiness.md`.
 
-## 4:00–4:40 — Forfeits and scheduling
+## Future work (not part of this phase demo)
 
-For a prepared scheduled match:
-
-```powershell
-python main.py record-lateness MATCH_ID TEAM_ID 15
-python main.py record-pause OTHER_MATCH_ID 1 11 --forfeiting-team TEAM_ID
-python main.py schedule-match MATCH_ID 2026-12-15 10:00 --timezone Asia/Kolkata
-```
-
-Explain the exact 15/30-minute and 10-minute thresholds, 60-minute rest rule
-and daily 8-series limit. Point out that an official region/ping table is not
-present in the repository.
-
-## 4:40–5:00 — Payout and close
-
-Use a prepared winning team's five-player map data:
-
-```powershell
-python main.py payout TEAM_ID 200000 15 --final-date 2026-12-10 --player-maps "P1=30,P2=25,P3=20,P4=15,P5=10" --team-map-total 100 --substitute-ids "P5"
-```
-
-Explain the organisation cap, substitute weighting, gross-based TDS, fine
-deduction and payout hold. State that 6% of the listed placement pool remains
-unallocated pending assignment clarification.
+The next phases will resolve the official bracket map and payout decisions,
+complete safe bracket correction after disputes/disqualifications, finalize
+scheduling fairness and workflow enforcement, expand integration testing,
+then record and upload the final submission video.
 
 ## Video link
 
-**Actual demo video:** `[Add the team's uploaded video URL here]`
+**Actual demo video:** Add the team's uploaded video URL after recording. No
+video has been recorded or uploaded by this project workflow.
