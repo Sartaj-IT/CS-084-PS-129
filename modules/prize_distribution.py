@@ -1,4 +1,4 @@
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from datetime import timedelta
 
 
@@ -15,6 +15,9 @@ PLACE_PERCENTAGES = {
 }
 TDS_RATE = Decimal("0.30")
 TDS_THRESHOLD = Decimal("10000")
+UNALLOCATED_PLACE_PERCENTAGE = Decimal("100") - sum(
+    PLACE_PERCENTAGES.values(), Decimal("0")
+)
 
 
 def _money(value: int | float | str | Decimal) -> Decimal:
@@ -61,6 +64,24 @@ def distribute_prize_pool(total_prize: int | float | str | Decimal = TOTAL_PRIZE
         records.append({"place": place, "percentage": PLACE_PERCENTAGES[place],
                         "amount": amount})
     return records
+
+
+def summarize_prize_pool(
+    total_prize: int | float | str | Decimal = TOTAL_PRIZE_POOL,
+) -> dict:
+    """Return placement awards and explicitly show the unallocated pool balance."""
+    pool = _money(total_prize)
+    placements = distribute_prize_pool(pool)
+    allocated = sum(
+        (record["amount"] for record in placements), Decimal("0")
+    )
+    return {
+        "total_pool": pool,
+        "allocated": allocated,
+        "unallocated_percentage": UNALLOCATED_PLACE_PERCENTAGE,
+        "unallocated_amount": pool - allocated,
+        "placements": placements,
+    }
 
 
 def place_prize(place: int,
@@ -116,9 +137,31 @@ def distribute_org_and_players(team_prize: int | float | str | Decimal,
                                team_map_total: int | None = None) -> dict:
     """Split net team prize between organisation and player pool."""
     prize = _money(team_prize)
-    organisation_percent = Decimal(str(organisation_share))
+    try:
+        organisation_percent = Decimal(str(organisation_share))
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise ValueError("Organisation share must be a finite percentage") from exc
+    if not organisation_percent.is_finite():
+        raise ValueError("Organisation share must be a finite percentage")
     if organisation_percent < 0 or organisation_percent > Decimal("20"):
         raise ValueError("Organisation contracted share cannot exceed 20 percent")
+    if not isinstance(player_maps, dict):
+        raise ValueError("Player map counts must be a player-to-count dictionary")
+    for player_id, maps_played in player_maps.items():
+        if not str(player_id).strip():
+            raise ValueError("Player IDs in map counts cannot be blank")
+        if (
+            isinstance(maps_played, bool)
+            or not isinstance(maps_played, int)
+            or maps_played < 0
+        ):
+            raise ValueError("Player map counts must be non-negative integers")
+    if team_map_total is not None and (
+        isinstance(team_map_total, bool)
+        or not isinstance(team_map_total, int)
+        or team_map_total <= 0
+    ):
+        raise ValueError("Team map total must be a positive integer")
 
     org_amount = (prize * organisation_percent / Decimal("100")).quantize(
         Decimal("1"), rounding=ROUND_HALF_UP
@@ -187,6 +230,7 @@ def orchestrate_team_payout(
     late_roster_penalty: bool = False,
     dispute_open: bool = False,
     anti_cheat_review_open: bool = False,
+    enforce_workflow: bool = True,
 ) -> dict:
     """Create a complete team payout statement in beginner-friendly stages."""
     from modules.penalties import (
@@ -198,7 +242,27 @@ def orchestrate_team_payout(
         build_payout_report,
         persist_player_payout,
         persist_team_payout_summary,
+        void_team_player_payouts,
     )
+
+    if enforce_workflow:
+        from modules.workflow import require_stage
+
+        require_stage(
+            "placement",
+            team_id=(
+                team_id
+                if not is_cheating_disqualified(team_id)
+                else None
+            ),
+        )
+        from modules.disputes import list_disputes
+
+        dispute_open = dispute_open or any(
+            row["status"] in {"open", "under_review"}
+            or row.get("replay_status") == "pending"
+            for row in list_disputes()
+        )
 
     gross = _money(gross_team_prize)
 
@@ -209,6 +273,7 @@ def orchestrate_team_payout(
     fines = get_team_fine(team_id)
     taxable_base = gross
     if disqualified:
+        void_team_player_payouts(team_id)
         net_distributable = Decimal("0")
         organisation_amount = Decimal("0")
         player_splits = {}
@@ -254,7 +319,9 @@ def orchestrate_team_payout(
         player_statements[player_id] = {
             "gross_taxable_winnings": gross_taxable_share,
             "share_weight": net_split["share_weight"],
-            "fine_deduction_share": Decimal("0"),
+            "fine_deduction_share": max(
+                gross_taxable_share - net_split["amount"], Decimal("0")
+            ),
             "tds": tds_result["tds"],
             "net_payout": final_net,
             "scheduled_date": report["scheduled_date"],
@@ -264,7 +331,7 @@ def orchestrate_team_payout(
             team_id,
             player_id,
             gross_taxable_share,
-            Decimal("0"),
+            player_statements[player_id]["fine_deduction_share"],
             tds_result["tds"],
             final_net,
             report["scheduled_date"],

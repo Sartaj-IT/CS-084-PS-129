@@ -7,7 +7,7 @@ from config import PLAYERS_CSV, TEAMS_CSV
 
 TEAM_FIELDS = [
     "team_id", "team_name", "sport", "city", "registered",
-    "roster_locked", "substitute_swaps",
+    "roster_locked", "substitute_swaps", "organisation",
 ]
 PLAYER_FIELDS = [
     "player_id", "player_name", "team_id", "age", "eligible",
@@ -37,7 +37,7 @@ def _write(path: Path, fields: list[str], rows: list[dict]) -> None:
 
 
 def register_team(team_id: str, team_name: str = None, sport: str = "",
-                  city: str = "", **kwargs) -> dict:
+                  city: str = "", organisation: str = "", **kwargs) -> dict:
     """Register a team and return its CSV record."""
     if team_name is None:
         team_name = kwargs.pop("name", "")
@@ -58,6 +58,7 @@ def register_team(team_id: str, team_name: str = None, sport: str = "",
         "registered": "true",
         "roster_locked": "false",
         "substitute_swaps": "0",
+        "organisation": str(organisation).strip(),
     }
     rows.append(record)
     _write(TEAMS_CSV, TEAM_FIELDS, rows)
@@ -76,8 +77,11 @@ def register_player(player_id: str, player_name: str = None, team_id: str = "",
         raise ValueError("Player ID, player name, and team ID are required")
 
     teams = _read(TEAMS_CSV)
-    if not any(row["team_id"] == team_id for row in teams):
+    team = next((row for row in teams if row["team_id"] == team_id), None)
+    if team is None:
         raise KeyError("Team does not exist")
+    if str(team.get("roster_locked", "false")).lower() == "true":
+        raise ValueError("Roster changes are locked")
 
     rows = _read(PLAYERS_CSV)
     existing = next((row for row in rows if row["player_id"] == player_id), None)
@@ -88,11 +92,27 @@ def register_player(player_id: str, player_name: str = None, team_id: str = "",
     if not isinstance(role, str) or role.lower().strip() not in {"main", "substitute"}:
         raise ValueError("Player role must be 'main' or 'substitute'")
     try:
+        if isinstance(age, bool):
+            raise ValueError
         age = int(age)
     except (TypeError, ValueError) as exc:
         raise ValueError("Age must be a whole number") from exc
-    if age < 1:
-        raise ValueError("Age must be positive")
+    if age < 16:
+        raise ValueError("Players must be at least 16 years old")
+
+    team_players = [
+        row for row in rows
+        if row["team_id"] == team_id
+    ]
+    normalized_role = role.lower().strip()
+    role_count = sum(
+        1 for row in team_players
+        if row.get("role", "main") == normalized_role
+    )
+    if normalized_role == "main" and role_count >= 5:
+        raise ValueError("A team can have at most 5 main players")
+    if normalized_role == "substitute" and role_count >= 2:
+        raise ValueError("A team can have at most 2 substitutes")
 
     record = {
         "player_id": player_id,
@@ -100,7 +120,7 @@ def register_player(player_id: str, player_name: str = None, team_id: str = "",
         "team_id": team_id,
         "age": str(age),
         "eligible": "true",
-        "role": role.lower().strip(),
+        "role": normalized_role,
     }
     rows.append(record)
     _write(PLAYERS_CSV, PLAYER_FIELDS, rows)

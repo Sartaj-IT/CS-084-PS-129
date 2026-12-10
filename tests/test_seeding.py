@@ -24,6 +24,9 @@ def isolate_seeding_csv(tmp_path, monkeypatch):
     monkeypatch.setattr("modules.registration.TEAMS_CSV", tmp_path / "teams.csv")
     monkeypatch.setattr("modules.registration.PLAYERS_CSV", tmp_path / "players.csv")
     monkeypatch.setattr("modules.seeding.SEEDS_CSV", tmp_path / "seeds.csv")
+    monkeypatch.setattr(
+        "modules.penalties.TEAM_PENALTIES_CSV", tmp_path / "team_penalties.csv"
+    )
     reset_penalties()
     yield
     reset_penalties()

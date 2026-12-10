@@ -23,6 +23,7 @@ from modules.matches import (
 )
 from modules.penalties import apply_cheating_disqualification, reset_penalties
 from modules.registration import register_player, register_team
+from modules.eligibility import lock_roster
 from modules.seeding import assign_manual_seeds
 from modules.standings import (
     get_group_standings,
@@ -44,6 +45,9 @@ def isolate_matches_csv(tmp_path, monkeypatch):
     )
     monkeypatch.setattr("modules.bracket.BRACKET_CSV", tmp_path / "brackets.csv")
     monkeypatch.setattr("modules.matches.MATCHES_CSV", tmp_path / "matches.csv")
+    monkeypatch.setattr(
+        "modules.penalties.TEAM_PENALTIES_CSV", tmp_path / "team_penalties.csv"
+    )
     reset_penalties()
     yield
     reset_penalties()
@@ -72,13 +76,13 @@ def test_group_match_win_loss_draw_updates_standings():
     scheduled = create_match("GM1", "T1", "T2", stage="group", group_name="A")
     assert scheduled["status"] == "scheduled"
 
-    res1 = record_match_result("GM1", score_a=13, score_b=7)
+    res1 = record_match_result("GM1", score_a=2, score_b=0)
     assert res1["match"]["status"] == "completed"
     assert res1["match"]["winner_id"] == "T1"
     assert res1["match"]["loser_id"] == "T2"
     assert res1["match"]["is_draw"] is False
 
-    res2 = record_match_result("GM2", "T3", "T4", 10, 10, stage="group")
+    res2 = record_match_result("GM2", "T3", "T4", 1, 1, stage="group")
     assert res2["match"]["is_draw"] is True
     assert res2["match"]["winner_id"] == ""
 
@@ -111,14 +115,12 @@ def test_bracket_progression_upper_lower_and_grand_final_via_matches():
     record_match_result("UB-R2-M1", score_a=2, score_b=0)
     record_match_result("LB-R2-M1", score_a=2, score_b=1)
 
-    # LB champ T2 wins GF1 -> triggers Reset Final GF2
+    # LB champ T2 wins GF1 after overcoming the upper finalist's map advantage.
     record_match_result("GF1", score_a=1, score_b=3)
-    assert get_bracket_match("GF2")["status"] == "ready"
-
-    record_match_result("GF2", score_a=3, score_b=2)
+    assert get_bracket_match("GF2")["status"] == "not_required"
     bracket = get_bracket()
     assert bracket["complete"] is True
-    assert bracket["champion"] == "T1"
+    assert bracket["champion"] == "T2"
 
 
 def test_forfeits_and_walkovers_in_group_and_bracket():
@@ -156,9 +158,9 @@ def test_duplicate_and_conflicting_results_are_prevented():
     assert get_team_standing("T1")["matches_played"] == 1
 
     # Result recorded directly in standings cannot be recorded again via matches
-    record_group_match_result("GM_DIRECT", "T3", "T4", 3, 1)
+    record_group_match_result("GM_DIRECT", "T3", "T4", 2, 0)
     with pytest.raises(ValueError, match="already recorded in standings"):
-        record_match_result("GM_DIRECT", "T3", "T4", 3, 1, stage="group")
+        record_match_result("GM_DIRECT", "T3", "T4", 2, 0, stage="group")
     assert get_team_standing("T3")["matches_played"] == 1
 
 
@@ -203,7 +205,7 @@ def test_eligibility_and_cheating_disqualification_rules():
     # Cheating disqualification: disqualified team cannot win normal match or walkover
     apply_cheating_disqualification("T2")
     with pytest.raises(ValueError, match="Disqualified team"):
-        record_match_result("GM_DQ1", "T2", "T1", 13, 0, stage="group")
+        record_match_result("GM_DQ1", "T2", "T1", 2, 0, stage="group")
 
     with pytest.raises(ValueError, match="Disqualified team"):
         record_walkover("GM_DQ2", "T2", team_a="T1", team_b="T2", stage="group")
@@ -211,6 +213,27 @@ def test_eligibility_and_cheating_disqualification_rules():
     # Opponent wins cleanly when disqualified team forfeits
     ff_dq = record_forfeit("GM_DQ3", "T2", team_a="T1", team_b="T2", stage="group")
     assert ff_dq["match"]["winner_id"] == "T1"
+
+
+def test_future_match_created_after_roster_ineligibility_is_auto_forfeited():
+    register_team("T1", "Team One")
+    register_team("SHORT", "Short Roster")
+    for player_number in range(4):
+        register_player(
+            f"SHORT_P{player_number}",
+            f"Player {player_number}",
+            "SHORT",
+            20,
+        )
+    lock_roster("SHORT")
+
+    match = create_match(
+        "FUTURE_SHORT", "T1", "SHORT", stage="standalone"
+    )
+
+    assert match["status"] == "forfeited"
+    assert match["forfeit_loser"] == "SHORT"
+    assert match["winner_id"] == "T1"
 
 
 def test_atomic_rollback_and_cli_integration(monkeypatch, capsys):
@@ -223,7 +246,7 @@ def test_atomic_rollback_and_cli_integration(monkeypatch, capsys):
             lambda src, dst: (_ for _ in ()).throw(OSError("disk error")),
         )
         with pytest.raises(OSError, match="disk error"):
-            record_match_result("GM_FAIL", "T1", "T2", 13, 5, stage="group")
+            record_match_result("GM_FAIL", "T1", "T2", 2, 0, stage="group")
     assert get_team_standing("T1")["matches_played"] == 0
     assert list_matches() == []
 
@@ -234,7 +257,7 @@ def test_atomic_rollback_and_cli_integration(monkeypatch, capsys):
     cli_main.main()
     assert "'status': 'scheduled'" in capsys.readouterr().out
 
-    monkeypatch.setattr(sys, "argv", ["main.py", "record-match", "GM1", "13", "8"])
+    monkeypatch.setattr(sys, "argv", ["main.py", "record-match", "GM1", "2", "0"])
     cli_main.main()
     assert "'winner_id': 'T1'" in capsys.readouterr().out
 
@@ -255,7 +278,7 @@ def test_atomic_rollback_and_cli_integration(monkeypatch, capsys):
     out_list = capsys.readouterr().out
     assert "GM1" in out_list and "GM2" in out_list
 
-    assert get_match("GM1")["score_a"] == 13
+    assert get_match("GM1")["score_a"] == 2
     assert len(get_group_standings("A")) == 4
 
     clear_matches()

@@ -236,6 +236,10 @@ def create_match(
         resolved_group = _resolve_group_context(cleaned_a, cleaned_b, group_name)
     elif cleaned_stage == "bracket":
         b_match = get_bracket_match(cleaned_mid)
+        if b_match["status"] != "ready":
+            raise ValueError(
+                f"Bracket match {cleaned_mid} is not ready to be scheduled"
+            )
         if {b_match["team_a"], b_match["team_b"]} != {cleaned_a, cleaned_b}:
             raise ValueError(
                 f"Teams ({cleaned_a}, {cleaned_b}) do not match bracket match "
@@ -244,6 +248,27 @@ def create_match(
         resolved_bracket = b_match["bracket"]
     elif group_name is not None:
         resolved_group = _normalize_group_name(group_name)
+
+    unable_to_play = {}
+    for tid in (cleaned_a, cleaned_b):
+        disqualified = is_cheating_disqualified(tid)
+        locked_ineligible = False
+        if not disqualified:
+            team = get_team(tid) or {}
+            locked = str(team.get("roster_locked", "false")).lower() == "true"
+            if locked:
+                locked_ineligible = not check_team_eligibility(
+                    tid, auto_forfeit=False
+                )["eligible"]
+        if disqualified or locked_ineligible:
+            unable_to_play[tid] = (
+                "cheating disqualification" if disqualified
+                else "fewer than five eligible players"
+            )
+    if len(unable_to_play) == 2:
+        raise ValueError(
+            "Cannot automatically award a match when both teams are unable to play"
+        )
 
     timestamp = _now_iso()
     record = {
@@ -267,6 +292,16 @@ def create_match(
     }
     rows.append(record)
     _atomic_write_raw(MATCHES_CSV, [_to_csv_row(r) for r in rows])
+    if unable_to_play:
+        forfeiting_team = next(iter(unable_to_play))
+        record_forfeit(
+            cleaned_mid,
+            forfeiting_team,
+            stage=cleaned_stage,
+            group_name=resolved_group or None,
+            notes=f"Automatic forfeit: {unable_to_play[forfeiting_team]}",
+        )
+        return get_match(cleaned_mid)
     return record
 
 
@@ -411,8 +446,12 @@ def record_match_result(
     a_inelig_reason: str | None = None
     b_inelig_reason: str | None = None
     if require_eligible:
-        elig_a = check_team_eligibility(cleaned_a, final_lan=final_lan)
-        elig_b = check_team_eligibility(cleaned_b, final_lan=final_lan)
+        elig_a = check_team_eligibility(
+            cleaned_a, final_lan=final_lan, auto_forfeit=False
+        )
+        elig_b = check_team_eligibility(
+            cleaned_b, final_lan=final_lan, auto_forfeit=False
+        )
         if not elig_a["eligible"]:
             a_inelig_reason = elig_a["reason"]
         if not elig_b["eligible"]:
@@ -566,7 +605,7 @@ def record_forfeit(
     *,
     team_a: str | None = None,
     team_b: str | None = None,
-    score_winner: int = 1,
+    score_winner: int = 2,
     score_loser: int = 0,
     stage: str | None = None,
     group_name: str | None = None,
@@ -622,7 +661,7 @@ def record_walkover(
     *,
     team_a: str | None = None,
     team_b: str | None = None,
-    score_winner: int = 1,
+    score_winner: int = 2,
     score_loser: int = 0,
     stage: str | None = None,
     group_name: str | None = None,
@@ -671,6 +710,50 @@ def record_walkover(
         loss_points=loss_points,
         qualify_count=qualify_count,
     )
+
+
+def forfeit_remaining_matches(team_id: str) -> list[dict]:
+    """Award known scheduled matches to opponents of an ineligible roster."""
+    cleaned_team_id = str(team_id).strip()
+    forfeits = []
+    for match in list_matches(status="scheduled", team_id=cleaned_team_id):
+        forfeits.append(
+            record_forfeit(
+                match["match_id"],
+                cleaned_team_id,
+                stage=match["stage"],
+                group_name=match.get("group_name") or None,
+                score_winner=2,
+                score_loser=0,
+                notes="Automatic forfeit: team has fewer than 5 eligible players",
+            )
+        )
+
+    from modules.bracket import (
+        list_bracket_matches,
+        record_bracket_match_result,
+    )
+
+    for match in list_bracket_matches(status="ready"):
+        if cleaned_team_id not in {match["team_a"], match["team_b"]}:
+            continue
+        winner = (
+            match["team_b"] if match["team_a"] == cleaned_team_id
+            else match["team_a"]
+        )
+        score_a, score_b = (
+            (0, 2) if match["team_a"] == cleaned_team_id else (2, 0)
+        )
+        forfeits.append(
+            record_bracket_match_result(
+                match["match_id"],
+                score_a,
+                score_b,
+                is_forfeit=True,
+                forfeit_loser=cleaned_team_id,
+            )
+        )
+    return forfeits
 
 
 def _resolve_participants_for_helper(

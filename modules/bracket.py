@@ -10,7 +10,7 @@ from modules.eligibility import check_team_eligibility
 from modules.penalties import is_cheating_disqualified
 from modules.registration import get_team
 from modules.seeding import get_team_seed
-from modules.standings import get_qualifiers, list_standings
+from modules.standings import get_group_progression, list_standings
 
 
 BYE_SLOT = "BYE"
@@ -22,6 +22,7 @@ VALID_STATUSES = {
     "bye",
     "conditional",
     "not_required",
+    "blocked",
 }
 ACTIVE_STATUSES = {"pending", "ready"}
 
@@ -199,12 +200,21 @@ def _validate_and_collect_participants(
         entries.sort(key=lambda item: (item[1], item[2]))
         participants = [(tid, seed) for tid, seed, _ in entries]
     elif use_standings:
+        if qualify_count != 2:
+            raise ValueError(
+                "BR-03 bracket progression requires exactly the top 2 teams per group"
+            )
+        progression = get_group_progression()
         standings = list_standings(qualify_count=qualify_count)
         if not standings:
             raise ValueError(
                 "No group standings found; initialize standings or pass team_ids"
             )
-        qualifiers = get_qualifiers(qualify_count=qualify_count)
+        qualifiers = [
+            row
+            for group_result in progression.values()
+            for row in group_result["upper"]
+        ]
         if len(qualifiers) < 2:
             raise ValueError("At least 2 qualified teams are required to generate a bracket")
 
@@ -413,6 +423,52 @@ def _propagate_byes_and_readiness(
             else:
                 match["status"] = "ready"
                 match["updated_at"] = timestamp
+                unavailable = {}
+                for team_id in (ta, tb):
+                    if not team_id or team_id == BYE_SLOT:
+                        continue
+                    if is_cheating_disqualified(team_id):
+                        unavailable[team_id] = True
+                        continue
+                    team = get_team(team_id) or {}
+                    if str(team.get("roster_locked", "false")).lower() == "true":
+                        eligibility = check_team_eligibility(
+                            team_id, auto_forfeit=False
+                        )
+                        if not eligibility["eligible"]:
+                            unavailable[team_id] = True
+                if len(unavailable) == 1:
+                    forfeiting_team = next(iter(unavailable))
+                    winner_id = tb if forfeiting_team == ta else ta
+                    match["status"] = "completed"
+                    match["winner_id"] = winner_id
+                    match["loser_id"] = forfeiting_team
+                    match["is_forfeit"] = True
+                    match["score_a"] = 0 if forfeiting_team == ta else 2
+                    match["score_b"] = 0 if forfeiting_team == tb else 2
+                    match["updated_at"] = timestamp
+                    winner_seed = (
+                        match["seed_b"] if winner_id == tb else match["seed_a"]
+                    )
+                    _place_team_into_slot(
+                        matches_by_id,
+                        match["winner_next_match_id"],
+                        match["winner_next_slot"],
+                        winner_id,
+                        winner_seed,
+                        timestamp,
+                    )
+                    _place_team_into_slot(
+                        matches_by_id,
+                        match["loser_next_match_id"],
+                        match["loser_next_slot"],
+                        BYE_SLOT,
+                        None,
+                        timestamp,
+                    )
+                elif len(unavailable) == 2:
+                    match["status"] = "blocked"
+                    match["updated_at"] = timestamp
                 changed = True
 
 
@@ -599,8 +655,7 @@ def _compute_team_statuses(matches: list[dict]) -> dict[str, dict]:
                 if match["bracket"] == "lower" or match["match_id"] == "GF2":
                     statuses[loser]["eliminated"] = True
                     statuses[loser]["bracket_location"] = "eliminated"
-                elif match["match_id"] == "GF1" and loser == match["team_b"]:
-                    # LB Champion lost in GF1 -> 2nd loss -> eliminated
+                elif match["match_id"] == "GF1":
                     statuses[loser]["eliminated"] = True
                     statuses[loser]["bracket_location"] = "eliminated"
 
@@ -617,14 +672,29 @@ def _get_champion_and_runner_up(matches: list[dict]) -> tuple[str | None, str | 
     """Return (champion_id, runner_up_id) if the tournament has concluded."""
     by_id = {m["match_id"]: m for m in matches}
     gf1 = by_id.get("GF1")
-    gf2 = by_id.get("GF2")
     if gf1 is None or gf1["status"] != "completed":
         return (None, None)
-    if gf1["winner_id"] == gf1["team_a"]:
-        return (gf1["winner_id"], gf1["loser_id"])
-    if gf2 is not None and gf2["status"] == "completed":
-        return (gf2["winner_id"], gf2["loser_id"])
-    return (None, None)
+    return (gf1["winner_id"], gf1["loser_id"])
+
+
+def _grand_final_winner(team_a: str, team_b: str,
+                        score_a: int, score_b: int) -> str:
+    """Resolve the BO5 final with the upper-bracket finalist starting 1-0."""
+    for score, label in ((score_a, "score_a"), (score_b, "score_b")):
+        if isinstance(score, bool) or not isinstance(score, int) or score < 0:
+            raise ValueError(f"{label} must be a non-negative integer")
+    if score_a > 2 or score_b > 3 or score_a + score_b > 4:
+        raise ValueError("Grand Final scores exceed the BO5 map limit")
+
+    upper_effective_score = score_a + 1
+    lower_effective_score = score_b
+    if upper_effective_score >= 3 and lower_effective_score < 3:
+        return team_a
+    if lower_effective_score >= 3 and upper_effective_score < 3:
+        return team_b
+    raise ValueError(
+        "Grand Final scores must show a completed BO5 after the upper finalist's 1-map advantage"
+    )
 
 
 def _validate_match_list(matches: list[dict]) -> list[str]:
@@ -709,7 +779,21 @@ def generate_bracket(
     )
     matches = _build_double_elimination_matches(participants)
     _atomic_write_raw(BRACKET_CSV, [_to_csv_row(m) for m in matches])
-    return _format_bracket_summary(matches)
+    summary = _format_bracket_summary(matches)
+    if use_standings and team_ids is None:
+        progression = get_group_progression()
+        summary["group_progression"] = progression
+        summary["lower_entrants_unrouted"] = [
+            row
+            for result in progression.values()
+            for row in result["lower"]
+        ]
+        summary["group_eliminated"] = [
+            row
+            for result in progression.values()
+            for row in result["eliminated"]
+        ]
+    return summary
 
 
 def get_bracket() -> dict:
@@ -800,6 +884,9 @@ def advance_bracket_match(
         raise ValueError(
             f"Match {cleaned_mid} is not ready to be played (status: '{match['status']}')"
         )
+    from modules.disputes import ensure_match_not_blocked
+
+    ensure_match_not_blocked(cleaned_mid)
 
     ta = match["team_a"]
     tb = match["team_b"]
@@ -812,6 +899,8 @@ def advance_bracket_match(
 
     if (score_a is None) != (score_b is None):
         raise ValueError("Both score_a and score_b must be provided together")
+    if score_a is None:
+        raise ValueError("Map scores are required for every bracket match")
     if score_a is not None and score_b is not None:
         for val, label in ((score_a, "score_a"), (score_b, "score_b")):
             if isinstance(val, bool) or not isinstance(val, int) or val < 0:
@@ -819,14 +908,33 @@ def advance_bracket_match(
         if not is_forfeit:
             if score_a == score_b:
                 raise ValueError("Bracket match cannot end in a tie unless forfeited")
-            expected_winner = ta if score_a > score_b else tb
+            expected_winner = (
+                _grand_final_winner(ta, tb, score_a, score_b)
+                if cleaned_mid == "GF1"
+                else (ta if score_a > score_b else tb)
+            )
             if expected_winner != cleaned_winner:
                 raise ValueError("Winner does not match provided scores")
+            if match["bracket"] in {"upper", "lower"} and (
+                max(score_a, score_b) != 2 or min(score_a, score_b) > 1
+            ):
+                raise ValueError(
+                    "Upper and lower bracket matches must finish 2-0 or 2-1"
+                )
         else:
-            if cleaned_winner == ta and score_b > score_a:
-                raise ValueError("Forfeit winner cannot have lower score")
-            if cleaned_winner == tb and score_a > score_b:
-                raise ValueError("Forfeit winner cannot have lower score")
+            if match["bracket"] in {"upper", "lower"}:
+                if max(score_a, score_b) != 2 or min(score_a, score_b) > 1:
+                    raise ValueError(
+                        "Upper and lower bracket forfeits must be recorded as 2-0 or 2-1"
+                    )
+                if cleaned_winner == ta and score_a != 2:
+                    raise ValueError("Forfeit winner must have the winning BO3 score")
+                if cleaned_winner == tb and score_b != 2:
+                    raise ValueError("Forfeit winner must have the winning BO3 score")
+            elif cleaned_winner == ta and score_a <= score_b:
+                raise ValueError("Forfeit winner must have the higher score")
+            elif cleaned_winner == tb and score_b <= score_a:
+                raise ValueError("Forfeit winner must have the higher score")
         match["score_a"] = score_a
         match["score_b"] = score_b
 
@@ -848,18 +956,8 @@ def advance_bracket_match(
     if cleaned_mid == "GF1":
         gf2 = matches_by_id.get("GF2")
         if gf2 is not None:
-            if cleaned_winner == tb:
-                # Lower-bracket champion won GF1 -> trigger Reset Final GF2!
-                gf2["team_a"] = ta
-                gf2["seed_a"] = match["seed_a"]
-                gf2["team_b"] = tb
-                gf2["seed_b"] = match["seed_b"]
-                gf2["status"] = "ready"
-                gf2["updated_at"] = timestamp
-            else:
-                # Upper-bracket champion won GF1 -> tournament over, GF2 not needed.
-                gf2["status"] = "not_required"
-                gf2["updated_at"] = timestamp
+            gf2["status"] = "not_required"
+            gf2["updated_at"] = timestamp
     else:
         _place_team_into_slot(
             matches_by_id,
@@ -919,9 +1017,16 @@ def record_bracket_match_result(
     else:
         if forfeit_loser is not None:
             raise ValueError("forfeit_loser requires is_forfeit=True")
-        if score_a == score_b:
-            raise ValueError("Bracket matches cannot end in a tie")
-        winner_id = ta if score_a > score_b else tb
+        if str(match_id) == "GF1":
+            winner_id = _grand_final_winner(ta, tb, score_a, score_b)
+        else:
+            if score_a == score_b:
+                raise ValueError("Bracket matches cannot end in a tie")
+            if max(score_a, score_b) != 2 or min(score_a, score_b) > 1:
+                raise ValueError(
+                    "Upper and lower bracket matches must finish 2-0 or 2-1"
+                )
+            winner_id = ta if score_a > score_b else tb
 
     return advance_bracket_match(
         match_id,
@@ -983,6 +1088,44 @@ def validate_bracket() -> dict:
                 errors.append(f"Invalid winner/loser recorded in completed match {mid}")
             if match["winner_id"] == match["loser_id"]:
                 errors.append(f"Winner and loser match in {mid}")
+            if match["score_a"] is None or match["score_b"] is None:
+                errors.append(f"Completed match {mid} is missing map scores")
+            elif match["score_a"] < 0 or match["score_b"] < 0:
+                errors.append(f"Completed match {mid} has negative map scores")
+            elif not match["is_forfeit"]:
+                if match["bracket"] in {"upper", "lower"}:
+                    if (
+                        max(match["score_a"], match["score_b"]) != 2
+                        or min(match["score_a"], match["score_b"]) > 1
+                    ):
+                        errors.append(f"Invalid BO3 map score in {mid}")
+                    elif match["winner_id"] != (
+                        ta if match["score_a"] > match["score_b"] else tb
+                    ):
+                        errors.append(f"Winner does not match scores in {mid}")
+                elif mid == "GF1":
+                    try:
+                        expected_winner = _grand_final_winner(
+                            ta, tb, match["score_a"], match["score_b"]
+                        )
+                        if match["winner_id"] != expected_winner:
+                            errors.append(f"Winner does not match scores in {mid}")
+                    except ValueError as exc:
+                        errors.append(f"Invalid Grand Final score in {mid}: {exc}")
+
+            next_match_id = match["winner_next_match_id"]
+            if next_match_id:
+                next_match = matches_by_id.get(next_match_id)
+                slot = match["winner_next_slot"]
+                assigned = (
+                    next_match.get(f"team_{slot}", "")
+                    if next_match is not None and slot in {"a", "b"}
+                    else ""
+                )
+                if assigned != match["winner_id"]:
+                    errors.append(
+                        f"Winner progression from {mid} is inconsistent with {next_match_id}"
+                    )
 
     return {
         "valid": len(errors) == 0,

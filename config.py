@@ -17,5 +17,7 @@ BRACKET_CSV = DATA_DIR / "brackets.csv"
 MATCHES_CSV = DATA_DIR / "matches.csv"
 DISPUTES_CSV = DATA_DIR / "disputes.csv"
 SCHEDULE_CSV = DATA_DIR / "schedule.csv"
+MATCH_RULE_EVENTS_CSV = DATA_DIR / "match_rule_events.csv"
+MAP_RESULTS_CSV = DATA_DIR / "map_results.csv"
 
 

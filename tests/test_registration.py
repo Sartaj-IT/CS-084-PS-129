@@ -1,6 +1,7 @@
 import pytest
 
 from config import TEAMS_CSV, PLAYERS_CSV
+from modules import registration as registration_module
 from modules.registration import (
     register_team,
     register_player,
@@ -60,3 +61,41 @@ def test_player_age_must_be_positive_whole_number():
         register_player("P004", "Invalid Age", "T007", 0)
     with pytest.raises(ValueError):
         register_player("P005", "Invalid Age", "T007", "young")
+
+
+def test_organisation_is_saved_and_legacy_team_rows_remain_readable():
+    teams_path = registration_module.TEAMS_CSV
+    teams_path.write_text(
+        "team_id,team_name,sport,city,registered,roster_locked,substitute_swaps\n"
+        "OLD,Legacy Team,Esports,Pune,true,false,0\n",
+        encoding="utf-8",
+    )
+
+    register_team("NEW", "New Team", organisation="North Esports")
+
+    assert get_team("OLD")["organisation"] == ""
+    assert get_team("NEW")["organisation"] == "North Esports"
+
+
+def test_team_cannot_register_more_than_five_main_players():
+    register_team("T008", "Roster Limit")
+    for number in range(5):
+        register_player(f"M{number}", f"Main {number}", "T008", 18)
+
+    with pytest.raises(ValueError, match="at most 5 main"):
+        register_player("M5", "Main 5", "T008", 18)
+
+
+def test_player_registration_is_blocked_after_roster_lock():
+    from modules.eligibility import lock_roster
+
+    register_team("T009", "Locked Team")
+    lock_roster("T009")
+    with pytest.raises(ValueError, match="locked"):
+        register_player("LATE", "Late Player", "T009", 18)
+
+
+def test_player_under_sixteen_cannot_register():
+    register_team("T010", "Age Check")
+    with pytest.raises(ValueError, match="at least 16"):
+        register_player("YOUNG", "Young Player", "T010", 15)

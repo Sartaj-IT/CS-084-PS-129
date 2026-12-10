@@ -329,7 +329,7 @@ def _sort_tied_subset(
             draw_points=draw_points,
             loss_points=loss_points,
         )
-        key_fn = lambda r: (-h2h[r["team_id"]][0], -h2h[r["team_id"]][1], -h2h[r["team_id"]][2])
+        key_fn = lambda r: (-h2h[r["team_id"]][0], -h2h[r["team_id"]][1])
     elif criterion == "points":
         key_fn = lambda r: -r["points"]
     elif criterion == "score_diff":
@@ -691,6 +691,19 @@ def record_group_match_result(
         )
 
     target_group = row_a["group_name"]
+    pair = frozenset((cleaned_a, cleaned_b))
+    if any(
+        m["group_name"] == target_group
+        and frozenset((m["team_a"], m["team_b"])) == pair
+        for m in existing_matches
+    ):
+        raise ValueError(
+            f"These teams already played their round-robin match in group {target_group}"
+        )
+    if score_a_val > 2 or score_b_val > 2 or score_a_val + score_b_val != 2:
+        raise ValueError(
+            "A best-of-2 group result must be 2-0, 1-1, or 0-2"
+        )
     if group_name is not None:
         normalized_group = _normalize_group_name(group_name)
         if normalized_group != target_group:
@@ -725,6 +738,16 @@ def record_group_match_result(
                 raise ValueError("Forfeit match with equal scores requires forfeit_loser")
             winner_id = cleaned_a if score_a_val > score_b_val else cleaned_b
         is_draw = False
+        forfeiter = (
+            cleaned_forfeit_loser
+            if cleaned_forfeit_loser is not None
+            else (cleaned_b if winner_id == cleaned_a else cleaned_a)
+        )
+        expected_scores = (
+            (0, 2) if forfeiter == cleaned_a else (2, 0)
+        )
+        if (score_a_val, score_b_val) != expected_scores:
+            raise ValueError("A group-stage forfeit must be recorded as 0-2")
     else:
         if score_a_val == score_b_val:
             winner_id = ""
@@ -960,6 +983,47 @@ def get_qualifiers(
     return qualifiers
 
 
+def get_group_progression() -> dict[str, dict[str, list[dict]]]:
+    """Return completed-group placements: top two upper, third lower, rest out."""
+    groups = list_standings()
+    if not groups:
+        raise ValueError("Standings are not initialized")
+
+    from modules.groups import generate_round_robin_pairings
+
+    expected_pairings = generate_round_robin_pairings()
+    recorded_matches = [
+        match
+        for match in (
+            _normalize_match_row(row)
+            for row in _read_raw(_matches_path(), STANDINGS_MATCH_FIELDS)
+        )
+    ]
+    progression: dict[str, dict[str, list[dict]]] = {}
+    for group_name, standings in groups.items():
+        expected = {
+            frozenset((pairing["team_a"], pairing["team_b"]))
+            for pairing in expected_pairings.get(group_name, [])
+            if not pairing.get("is_bye")
+        }
+        actual = {
+            frozenset((match["team_a"], match["team_b"]))
+            for match in recorded_matches
+            if match["group_name"] == group_name
+        }
+        if actual != expected:
+            missing = len(expected - actual)
+            raise ValueError(
+                f"Group {group_name} is incomplete: {missing} round-robin match(es) remain"
+            )
+        progression[group_name] = {
+            "upper": standings[:2],
+            "lower": standings[2:3],
+            "eliminated": standings[3:],
+        }
+    return progression
+
+
 def list_recorded_group_matches(group_name: str | None = None) -> list[dict]:
     """Return recorded group matches (all or filtered by group)."""
     matches = [
@@ -990,6 +1054,10 @@ def correct_group_match_result(
     cleaned_mid = str(match_id).strip()
     score_a_val = _validate_non_negative_int(score_a, "score_a")
     score_b_val = _validate_non_negative_int(score_b, "score_b")
+    if score_a_val > 2 or score_b_val > 2 or score_a_val + score_b_val != 2:
+        raise ValueError(
+            "A best-of-2 group result must be 2-0, 1-1, or 0-2"
+        )
     _validate_non_negative_int(win_points, "win_points")
     _validate_non_negative_int(draw_points, "draw_points")
     _validate_non_negative_int(loss_points, "loss_points")
@@ -1027,6 +1095,9 @@ def correct_group_match_result(
             if score_a_val == score_b_val:
                 raise ValueError("Forfeit match with equal scores requires forfeit_loser")
             winner_id = ta if score_a_val > score_b_val else tb
+        expected_scores = (0, 2) if winner_id == tb else (2, 0)
+        if (score_a_val, score_b_val) != expected_scores:
+            raise ValueError("A group-stage forfeit must be recorded as 0-2")
         is_draw = False
     else:
         if score_a_val == score_b_val:

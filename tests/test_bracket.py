@@ -16,9 +16,14 @@ from modules.bracket import (
     reset_bracket,
     validate_bracket,
 )
-from modules.groups import generate_groups
+from modules.groups import (
+    generate_groups,
+    generate_round_robin_pairings,
+)
 from modules.penalties import apply_cheating_disqualification, reset_penalties
 from modules.registration import register_team
+from modules.registration import register_player
+from modules.eligibility import lock_roster
 from modules.seeding import assign_manual_seeds
 from modules.standings import initialize_standings, record_group_match_result
 
@@ -34,6 +39,9 @@ def isolate_bracket_csv(tmp_path, monkeypatch):
         "modules.standings.STANDINGS_MATCHES_CSV", tmp_path / "standings_matches.csv"
     )
     monkeypatch.setattr("modules.bracket.BRACKET_CSV", tmp_path / "brackets.csv")
+    monkeypatch.setattr(
+        "modules.penalties.TEAM_PENALTIES_CSV", tmp_path / "team_penalties.csv"
+    )
     reset_penalties()
     yield
     reset_penalties()
@@ -49,6 +57,21 @@ def _register_and_seed(count: int) -> list[str]:
         tids.append(tid)
     assign_manual_seeds(seeds)
     return tids
+
+
+def _play_bracket_match(match_id: str, winner_id: str):
+    match = get_bracket_match(match_id)
+    if match_id == "GF1":
+        scores = (
+            (2, 0) if winner_id == match["team_a"] else (1, 3)
+        )
+    else:
+        scores = (
+            (2, 0) if winner_id == match["team_a"] else (0, 2)
+        )
+    return advance_bracket_match(
+        match_id, winner_id, score_a=scores[0], score_b=scores[1]
+    )
 
 
 def test_four_team_bracket_with_upper_champ_winning_gf1():
@@ -89,7 +112,7 @@ def test_four_team_bracket_with_upper_champ_winning_gf1():
     # GF1: UB champ T1 vs LB champ T2; T1 wins -> GF2 not_required
     gf1 = get_bracket_match("GF1")
     assert (gf1["team_a"], gf1["team_b"]) == ("T1", "T2")
-    result = advance_bracket_match("GF1", "T1", score_a=3, score_b=1)
+    result = advance_bracket_match("GF1", "T1", score_a=2, score_b=1)
 
     assert get_bracket_match("GF2")["status"] == "not_required"
     assert result["bracket"]["complete"] is True
@@ -99,31 +122,24 @@ def test_four_team_bracket_with_upper_champ_winning_gf1():
     assert get_team_elimination_status("T1")["champion"] is True
 
 
-def test_four_team_bracket_triggers_reset_final_when_lb_champ_wins_gf1():
+def test_lower_bracket_champ_wins_after_upper_finalist_map_advantage():
     tids = _register_and_seed(4)
     generate_bracket(tids)
 
-    advance_bracket_match("UB-R1-M1", "T1")
-    advance_bracket_match("UB-R1-M2", "T2")
-    advance_bracket_match("LB-R1-M1", "T3")
-    advance_bracket_match("UB-R2-M1", "T1")
-    advance_bracket_match("LB-R2-M1", "T2")
+    _play_bracket_match("UB-R1-M1", "T1")
+    _play_bracket_match("UB-R1-M2", "T2")
+    _play_bracket_match("LB-R1-M1", "T3")
+    _play_bracket_match("UB-R2-M1", "T1")
+    _play_bracket_match("LB-R2-M1", "T2")
 
-    # LB champion T2 defeats UB champion T1 in GF1 -> Reset Final GF2 becomes ready!
+    # Upper finalist starts 1-0; T2 wins three maps and takes the Grand Final.
     advance_bracket_match("GF1", "T2", score_a=1, score_b=3)
     gf2 = get_bracket_match("GF2")
-    assert gf2["status"] == "ready"
-    assert (gf2["team_a"], gf2["team_b"]) == ("T1", "T2")
-    assert get_bracket()["complete"] is False
-    assert get_team_elimination_status("T1")["eliminated"] is False
-
-    # T2 wins Reset Final GF2 -> T2 is champion, T1 eliminated with 2 losses
-    final_res = record_bracket_match_result("GF2", 2, 3)
-    assert final_res["bracket"]["complete"] is True
-    assert final_res["bracket"]["champion"] == "T2"
-    assert final_res["bracket"]["runner_up"] == "T1"
+    assert gf2["status"] == "not_required"
+    assert get_bracket()["complete"] is True
+    assert get_bracket()["champion"] == "T2"
     assert get_team_elimination_status("T1")["eliminated"] is True
-    assert get_team_elimination_status("T1")["losses"] == 2
+    assert get_team_elimination_status("T1")["losses"] == 1
 
 
 def test_standard_eight_team_bracket_from_group_standings_qualifiers():
@@ -132,18 +148,19 @@ def test_standard_eight_team_bracket_from_group_standings_qualifiers():
     generate_groups(group_size=4)
     initialize_standings(qualify_count=2)
 
-    # Play one match per group to verify standings integration
-    from modules.groups import list_groups
-
-    groups = list_groups()
-    for idx, (gname, members) in enumerate(groups.items(), start=1):
-        record_group_match_result(
-            f"GM{idx}",
-            members[0]["team_id"],
-            members[1]["team_id"],
-            13,
-            5,
-        )
+    pairings = generate_round_robin_pairings()
+    match_number = 0
+    for group_name, group_matches in pairings.items():
+        for pairing in group_matches:
+            match_number += 1
+            record_group_match_result(
+                f"GM{match_number}",
+                pairing["team_a"],
+                pairing["team_b"],
+                2,
+                0,
+                group_name=group_name,
+            )
 
     bracket = generate_bracket(qualify_count=2, use_standings=True)
     assert len(bracket["upper"]) == 7  # 4 + 2 + 1
@@ -154,7 +171,7 @@ def test_standard_eight_team_bracket_from_group_standings_qualifiers():
 
     # Play all 4 UB R1 matches, then 2 LB R1, 2 UB R2, 2 LB R2, 1 UB R3, 1 LB R3, 1 LB R4, GF1
     for m in list_bracket_matches(bracket="upper", status="ready"):
-        advance_bracket_match(m["match_id"], m["team_a"])
+        _play_bracket_match(m["match_id"], m["team_a"])
     assert validate_bracket()["valid"] is True
 
     # Play remaining ready matches in deterministic waves until complete
@@ -162,7 +179,12 @@ def test_standard_eight_team_bracket_from_group_standings_qualifiers():
     while not get_bracket()["complete"]:
         ready = list_bracket_matches(status="ready")
         assert ready, "Deadlock: bracket incomplete with no ready matches"
-        advance_bracket_match(ready[0]["match_id"], ready[0]["team_a"])
+        if ready[0]["match_id"] == "GF1":
+            advance_bracket_match(
+                "GF1", ready[0]["team_a"], score_a=2, score_b=0
+            )
+        else:
+            _play_bracket_match(ready[0]["match_id"], ready[0]["team_a"])
         assert validate_bracket()["valid"] is True
         steps += 1
         assert steps < 30
@@ -193,7 +215,17 @@ def test_non_power_of_two_brackets_with_byes_complete_cleanly(team_count):
         assert ready, f"Bracket stuck for {team_count} teams"
         # Alternate winners so lower bracket & grand final paths get exercised
         chosen = ready[0]["team_b"] if steps % 2 == 1 else ready[0]["team_a"]
-        advance_bracket_match(ready[0]["match_id"], chosen)
+        if ready[0]["match_id"] == "GF1":
+            if chosen == ready[0]["team_a"]:
+                advance_bracket_match(
+                    "GF1", chosen, score_a=2, score_b=0
+                )
+            else:
+                advance_bracket_match(
+                    "GF1", chosen, score_a=1, score_b=3
+                )
+        else:
+            _play_bracket_match(ready[0]["match_id"], chosen)
         assert validate_bracket()["valid"] is True
         steps += 1
         assert steps < 30
@@ -244,8 +276,62 @@ def test_invalid_progression_duplicates_and_validation_guards():
         generate_bracket(tids)
 
 
+def test_cheating_disqualification_forfeits_ready_bracket_match():
+    tids = _register_and_seed(4)
+    generate_bracket(tids)
+
+    apply_cheating_disqualification("T1")
+
+    match = get_bracket_match("UB-R1-M1")
+    assert match["status"] == "completed"
+    assert match["is_forfeit"] is True
+    assert match["loser_id"] == "T1"
+    assert match["winner_id"] == "T4"
+
+
+def test_locked_ineligible_team_is_forfeited_when_bracket_match_is_created():
+    tids = _register_and_seed(4)
+    for player_number in range(4):
+        register_player(
+            f"T1_P{player_number}",
+            f"Player {player_number}",
+            "T1",
+            20,
+        )
+    lock_roster("T1")
+
+    generate_bracket(tids)
+
+    first_match = get_bracket_match("UB-R1-M1")
+    assert first_match["status"] == "completed"
+    assert first_match["is_forfeit"] is True
+    assert first_match["winner_id"] == "T4"
+
+
 def test_reset_clear_atomic_write_and_cli_integration(monkeypatch, capsys):
     tids = _register_and_seed(4)
+    for team_id in tids:
+        for player_number in range(1, 6):
+            register_player(
+                f"{team_id}_P{player_number}",
+                f"Player {player_number}",
+                team_id,
+                20,
+            )
+        lock_roster(team_id)
+    generate_groups(group_size=4, num_groups=1)
+    initialize_standings()
+    for index, pairing in enumerate(
+        generate_round_robin_pairings()["A"], start=1
+    ):
+        record_group_match_result(
+            f"CLI-GM{index}",
+            pairing["team_a"],
+            pairing["team_b"],
+            2,
+            0,
+            group_name="A",
+        )
 
     monkeypatch.setattr(
         sys, "argv", ["main.py", "generate-bracket", "--teams", "T1,T2,T3,T4"]
@@ -275,7 +361,9 @@ def test_reset_clear_atomic_write_and_cli_integration(monkeypatch, capsys):
             lambda src, dst: (_ for _ in ()).throw(OSError("io error")),
         )
         with pytest.raises(OSError, match="io error"):
-            advance_bracket_match("UB-R1-M2", "T2")
+            advance_bracket_match(
+                "UB-R1-M2", "T2", score_a=2, score_b=0
+            )
     assert get_bracket() == before
 
     # Reset bracket restores initial ready state

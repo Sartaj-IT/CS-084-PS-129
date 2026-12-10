@@ -8,15 +8,36 @@ import csv
 from pathlib import Path
 from config import PLAYER_PAYOUTS_CSV, TEAM_PAYOUT_SUMMARIES_CSV
 
+PLAYER_PAYOUT_FIELDS = [
+    "team_id", "player_id", "gross_winnings", "fines", "tds",
+    "net_payout", "scheduled_date", "held", "payout_status",
+]
+
 
 def _write_csv(path: Path, fields: list[str], row: dict) -> None:
-    """Append one payout record to a CSV file."""
+    """Upsert one payout record by its configured natural key."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", newline="", encoding="utf-8") as handle:
+    if path.exists():
+        with path.open("r", newline="", encoding="utf-8") as handle:
+            existing = list(csv.DictReader(handle))
+    else:
+        existing = []
+
+    keys = ("team_id", "player_id") if "player_id" in row else ("team_id",)
+    row_key = tuple(str(row[key]) for key in keys)
+    output = [
+        old for old in existing
+        if tuple(str(old.get(key, "")) for key in keys) != row_key
+    ]
+    output.append(row)
+
+    temp = path.with_suffix(path.suffix + ".tmp")
+    with temp.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=fields)
-        if not path.exists() or path.stat().st_size == 0:
-            writer.writeheader()
-        writer.writerow(row)
+        writer.writeheader()
+        writer.writerows(output)
+        handle.flush()
+    temp.replace(path)
 
 
 def persist_player_payout(team_id: str, player_id: str,
@@ -34,14 +55,48 @@ def persist_player_payout(team_id: str, player_id: str,
         "net_payout": str(net_payout),
         "scheduled_date": "" if scheduled_date is None else scheduled_date.isoformat(),
         "held": str(held).lower(),
+        "payout_status": "held" if held else "scheduled",
     }
     _write_csv(
         PLAYER_PAYOUTS_CSV,
-        ["team_id", "player_id", "gross_winnings", "fines", "tds",
-         "net_payout", "scheduled_date", "held"],
+        PLAYER_PAYOUT_FIELDS,
         row,
     )
     return row
+
+
+def void_team_player_payouts(team_id: str) -> list[dict]:
+    """Replace outstanding player awards with zero-value forfeiture statements."""
+    path = Path(PLAYER_PAYOUTS_CSV)
+    if not path.exists():
+        return []
+    with path.open("r", newline="", encoding="utf-8") as handle:
+        rows = list(csv.DictReader(handle))
+
+    voided = []
+    for row in rows:
+        if row.get("team_id") != str(team_id):
+            continue
+        row.update({
+            "gross_winnings": "0",
+            "fines": row.get("fines", "0") or "0",
+            "tds": "0",
+            "net_payout": "0",
+            "scheduled_date": "",
+            "held": "false",
+            "payout_status": "forfeited",
+        })
+        voided.append(row)
+
+    if voided:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp = path.with_suffix(path.suffix + ".tmp")
+        with temp.open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.DictWriter(handle, fieldnames=PLAYER_PAYOUT_FIELDS)
+            writer.writeheader()
+            writer.writerows(rows)
+        temp.replace(path)
+    return voided
 
 
 def persist_team_payout_summary(team_id: str, summary: dict) -> dict:

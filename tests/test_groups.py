@@ -24,6 +24,9 @@ def isolate_group_csv(tmp_path, monkeypatch):
     monkeypatch.setattr("modules.registration.PLAYERS_CSV", tmp_path / "players.csv")
     monkeypatch.setattr("modules.seeding.SEEDS_CSV", tmp_path / "seeds.csv")
     monkeypatch.setattr("modules.groups.GROUPS_CSV", tmp_path / "groups.csv")
+    monkeypatch.setattr(
+        "modules.penalties.TEAM_PENALTIES_CSV", tmp_path / "team_penalties.csv"
+    )
     reset_penalties()
     yield
     reset_penalties()
@@ -60,6 +63,21 @@ def test_snake_seeding_balanced_groups_default_size_4():
     assert group_b == ["T2", "T3", "T6", "T7"]
     assert sum(row["seed"] for row in result["groups"]["A"]) == 18
     assert sum(row["seed"] for row in result["groups"]["B"]) == 18
+
+
+def test_round_robin_pairings_include_each_pair_once():
+    _setup_seeded_teams(4)
+    generate_groups(group_size=4, num_groups=1)
+
+    pairings = generate_round_robin_pairings("A")["A"]
+    pairs = {
+        frozenset((item["team_a"], item["team_b"]))
+        for item in pairings
+        if not item["is_bye"]
+    }
+
+    assert len(pairings) == 6
+    assert len(pairs) == 6
 
 
 def test_configurable_group_size_and_deterministic_persistence():

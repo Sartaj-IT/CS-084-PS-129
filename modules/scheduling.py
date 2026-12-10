@@ -1,7 +1,9 @@
 
 import csv
-from datetime import datetime
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from config import SCHEDULE_CSV
 from modules.matches import get_match, update_match_status
@@ -13,6 +15,7 @@ FIELDS = [
     "scheduled_time",
     "timezone",
     "venue",
+    "server",
     "status",
     "notes",
 ]
@@ -39,6 +42,55 @@ def _write(rows):
     temp.replace(path)
 
 
+def _scheduled_utc(row):
+    try:
+        local_time = datetime.strptime(
+            f"{row['scheduled_date']} {row['scheduled_time']}",
+            "%Y-%m-%d %H:%M",
+        ).replace(tzinfo=ZoneInfo(row["timezone"]))
+    except (ValueError, ZoneInfoNotFoundError) as exc:
+        raise ValueError(f"Invalid schedule timezone: {row['timezone']}") from exc
+    return local_time.astimezone(timezone.utc)
+
+
+def select_server_by_ping(
+    team_a: str,
+    team_b: str,
+    team_regions: dict[str, str],
+    regional_ping_table: dict[str, dict[str, int | float | str | Decimal]],
+) -> str:
+    """Select the shared server with the lowest average supplied regional ping."""
+    try:
+        region_a = str(team_regions[team_a]).strip()
+        region_b = str(team_regions[team_b]).strip()
+        pings_a = regional_ping_table[region_a]
+        pings_b = regional_ping_table[region_b]
+    except (KeyError, TypeError) as exc:
+        raise ValueError("Team regions and ping data are required for both teams") from exc
+
+    common_servers = set(pings_a) & set(pings_b)
+    if not common_servers:
+        raise ValueError("Ping table has no server data shared by both regions")
+
+    averages = {}
+    for server in common_servers:
+        try:
+            ping_a = Decimal(str(pings_a[server]))
+            ping_b = Decimal(str(pings_b[server]))
+        except (InvalidOperation, TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid ping value for server {server}") from exc
+        if (
+            not ping_a.is_finite()
+            or not ping_b.is_finite()
+            or ping_a < 0
+            or ping_b < 0
+        ):
+            raise ValueError(f"Ping values for server {server} must be finite and non-negative")
+        averages[server] = (ping_a + ping_b) / Decimal("2")
+
+    return min(common_servers, key=lambda server: (averages[server], str(server)))
+
+
 def schedule_match(
     match_id,
     scheduled_date,
@@ -46,6 +98,9 @@ def schedule_match(
     venue="",
     timezone="Asia/Kolkata",
     notes="",
+    server="",
+    team_regions: dict[str, str] | None = None,
+    regional_ping_table: dict[str, dict] | None = None,
 ):
     match = get_match(match_id)
 
@@ -60,6 +115,10 @@ def schedule_match(
         raise ValueError("Time must use HH:MM format")
 
     rows = _read()
+    try:
+        ZoneInfo(timezone)
+    except ZoneInfoNotFoundError as exc:
+        raise ValueError(f"Invalid schedule timezone: {timezone}") from exc
 
     if any(
         r["match_id"] == match_id and r["status"] != "cancelled"
@@ -69,6 +128,26 @@ def schedule_match(
 
     if match["status"] != "scheduled":
         raise ValueError("Only scheduled matches can be scheduled")
+
+    if (team_regions is None) != (regional_ping_table is None):
+        raise ValueError("Both team regions and regional ping data must be supplied")
+    selected_server = str(server).strip()
+    if team_regions is not None and regional_ping_table is not None:
+        ping_selected = select_server_by_ping(
+            match["team_a"], match["team_b"], team_regions, regional_ping_table
+        )
+        if selected_server and selected_server != ping_selected:
+            raise ValueError("Selected server conflicts with the lowest-ping server")
+        selected_server = ping_selected
+
+    active_rows = [row for row in rows if row["status"] != "cancelled"]
+    daily_count = sum(
+        1 for row in active_rows
+        if row["scheduled_date"] == scheduled_date
+        and row["timezone"] == timezone
+    )
+    if daily_count >= 8:
+        raise ValueError("A maximum of 8 series may be scheduled per day")
 
     for row in rows:
         if row["status"] == "cancelled":
@@ -93,12 +172,30 @@ def schedule_match(
         }:
             raise ValueError("A team already has a match at this time")
 
+        existing_match = get_match(row["match_id"])
+        if {match["team_a"], match["team_b"]} & {
+            existing_match["team_a"], existing_match["team_b"]
+        }:
+            candidate = {
+                "scheduled_date": scheduled_date,
+                "scheduled_time": scheduled_time,
+                "timezone": timezone,
+            }
+            separation = abs(
+                (_scheduled_utc(candidate) - _scheduled_utc(row)).total_seconds()
+            )
+            if separation < 60 * 60:
+                raise ValueError(
+                    "A team must have at least 60 minutes of rest between series"
+                )
+
     record = {
         "match_id": match_id,
         "scheduled_date": scheduled_date,
         "scheduled_time": scheduled_time,
         "timezone": timezone,
         "venue": str(venue).strip(),
+        "server": selected_server,
         "status": "scheduled",
         "notes": str(notes).strip(),
     }
@@ -161,6 +258,7 @@ def reschedule_match(
         venue if venue is not None else old["venue"],
         old["timezone"],
         old["notes"],
+        server=old.get("server", ""),
     )
 
 

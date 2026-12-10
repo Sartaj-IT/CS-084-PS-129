@@ -10,7 +10,7 @@ from modules.registration import get_team
 
 
 SEED_FIELDS = ["team_id", "seed", "method", "ranking_score", "updated_at"]
-VALID_METHODS = {"manual", "ranking", "performance"}
+VALID_METHODS = {"manual", "ranking", "performance", "weighted"}
 
 
 def _ensure_file(path: Path) -> None:
@@ -298,26 +298,39 @@ def seed_by_ranking(
     else:
         validated_entries.sort(key=lambda item: (item[1], item[0]))
 
+    return _assign_ranked_seeds(
+        validated_entries, method="ranking", replace_existing=replace_existing
+    )
+
+
+def _assign_ranked_seeds(
+    entries: list[tuple[str, float]],
+    *,
+    method: str,
+    replace_existing: bool,
+) -> list[dict]:
+    """Persist already-sorted scores as sequential seeds."""
+    team_ids = {team_id for team_id, _ in entries}
     existing = (
         [] if replace_existing else [_normalize_row(row) for row in _read_raw(SEEDS_CSV)]
     )
     for row in existing:
-        if row["team_id"] in seen_teams:
+        if row["team_id"] in team_ids:
             raise ValueError(f"Team {row['team_id']} already has a seed")
 
     used_seeds = {row["seed"] for row in existing}
     next_seed = 1
     timestamp = _now_iso()
     new_records: list[dict] = []
-    for cleaned_id, score in validated_entries:
+    for team_id, score in entries:
         while next_seed in used_seeds:
             next_seed += 1
         used_seeds.add(next_seed)
         new_records.append(
             {
-                "team_id": cleaned_id,
+                "team_id": team_id,
                 "seed": next_seed,
-                "method": "ranking",
+                "method": method,
                 "ranking_score": score,
                 "updated_at": timestamp,
             }
@@ -329,6 +342,61 @@ def seed_by_ranking(
     )
     _write_raw(SEEDS_CSV, [_to_csv_row(item) for item in final_records])
     return final_records
+
+
+def seed_by_weighted_score(
+    rating_rank_points: dict[str, int | float],
+    qualifier_points: dict[str, int | float],
+    *,
+    require_eligible: bool = False,
+    final_lan: bool = False,
+    replace_existing: bool = True,
+) -> list[dict]:
+    """Seed teams by 60% rating-rank points and 40% qualifier points."""
+    if not isinstance(rating_rank_points, dict) or not isinstance(qualifier_points, dict):
+        raise ValueError("Rating-rank and qualifier points must be team-to-points dictionaries")
+    if not rating_rank_points or not qualifier_points:
+        raise ValueError("Rating-rank and qualifier points cannot be empty")
+
+    normalized_ratings: dict[str, float] = {}
+    normalized_qualifiers: dict[str, float] = {}
+    for raw_team_id, value in rating_rank_points.items():
+        team_id = _validate_team_id(
+            raw_team_id, require_eligible=require_eligible, final_lan=final_lan
+        )
+        if team_id in normalized_ratings:
+            raise ValueError(f"Duplicate team ID in rating-rank points: {team_id}")
+        normalized_ratings[team_id] = _validate_finite_number(
+            value, "rating_rank_points"
+        )
+
+    for raw_team_id, value in qualifier_points.items():
+        team_id = _validate_team_id(
+            raw_team_id, require_eligible=require_eligible, final_lan=final_lan
+        )
+        if team_id in normalized_qualifiers:
+            raise ValueError(f"Duplicate team ID in qualifier points: {team_id}")
+        normalized_qualifiers[team_id] = _validate_finite_number(
+            value, "qualifier_points"
+        )
+
+    if normalized_ratings.keys() != normalized_qualifiers.keys():
+        raise ValueError(
+            "Every team must have both rating-rank points and qualifier points"
+        )
+
+    entries = [
+        (
+            team_id,
+            0.6 * normalized_ratings[team_id]
+            + 0.4 * normalized_qualifiers[team_id],
+        )
+        for team_id in normalized_ratings
+    ]
+    entries.sort(key=lambda item: (-item[1], item[0]))
+    return _assign_ranked_seeds(
+        entries, method="weighted", replace_existing=replace_existing
+    )
 
 
 def _normalize_performance_input(

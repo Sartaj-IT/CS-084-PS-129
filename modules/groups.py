@@ -197,6 +197,139 @@ def _resolve_seeded_teams(
     return eligible_seeded
 
 
+def _normalized_organisation(team_id: str) -> str | None:
+    """Return a case-insensitive organisation key; blank legacy values are unknown."""
+    team = get_team(team_id) or {}
+    value = team.get("organisation", "")
+    cleaned = " ".join(str(value).split()).casefold()
+    return cleaned or None
+
+
+def _organisation_conflicts(records: list[dict],
+                            organisations: dict[str, str | None]) -> int:
+    """Count repeated organisation entries in one group's team list."""
+    counts: dict[str, int] = {}
+    for record in records:
+        organisation = organisations[record["team_id"]]
+        if organisation is not None:
+            counts[organisation] = counts.get(organisation, 0) + 1
+    return sum(count - 1 for count in counts.values() if count > 1)
+
+
+def _resolve_organisation_conflicts(
+    buckets: dict[str, list[dict]],
+) -> tuple[dict[str, list[dict]], list[dict]]:
+    """Resolve same-organisation group conflicts using deterministic seed swaps."""
+    organisations = {
+        record["team_id"]: _normalized_organisation(record["team_id"])
+        for records in buckets.values()
+        for record in records
+    }
+    initial = {
+        name: sorted(records, key=lambda record: (record["seed"], record["team_id"]))
+        for name, records in buckets.items()
+    }
+    failed_states: set[tuple[tuple[str, ...], ...]] = set()
+    group_names = tuple(initial)
+
+    def state_key(state: dict[str, list[dict]]) -> tuple[tuple[str, ...], ...]:
+        return tuple(
+            tuple(record["team_id"] for record in state[name])
+            for name in group_names
+        )
+
+    def find_conflict(state: dict[str, list[dict]]) -> tuple[str, dict] | None:
+        for group_name in group_names:
+            seen: set[str] = set()
+            for record in state[group_name]:
+                organisation = organisations[record["team_id"]]
+                if organisation is None:
+                    continue
+                if organisation in seen:
+                    return group_name, record
+                seen.add(organisation)
+        return None
+
+    def search(state: dict[str, list[dict]],
+               swaps: list[dict]) -> tuple[dict[str, list[dict]], list[dict]] | None:
+        conflict = find_conflict(state)
+        if conflict is None:
+            return state, swaps
+
+        key = state_key(state)
+        if key in failed_states:
+            return None
+        conflict_group, conflicting_team = conflict
+        before_total = sum(
+            _organisation_conflicts(records, organisations)
+            for records in state.values()
+        )
+
+        candidates = [
+            (group_name, record)
+            for group_name in group_names
+            if group_name != conflict_group
+            for record in state[group_name]
+        ]
+        candidates.sort(
+            key=lambda item: (
+                item[1]["seed"] <= conflicting_team["seed"],
+                item[1]["seed"],
+                item[1]["team_id"],
+                item[0],
+            )
+        )
+
+        for candidate_group, candidate_team in candidates:
+            next_state = {name: list(records) for name, records in state.items()}
+            next_state[conflict_group].remove(conflicting_team)
+            next_state[candidate_group].remove(candidate_team)
+            next_state[conflict_group].append(candidate_team)
+            next_state[candidate_group].append(conflicting_team)
+            for name in (conflict_group, candidate_group):
+                next_state[name].sort(
+                    key=lambda record: (record["seed"], record["team_id"])
+                )
+
+            old_conflict_count = (
+                _organisation_conflicts(state[conflict_group], organisations)
+                + _organisation_conflicts(state[candidate_group], organisations)
+            )
+            new_conflict_count = (
+                _organisation_conflicts(next_state[conflict_group], organisations)
+                + _organisation_conflicts(next_state[candidate_group], organisations)
+            )
+            if new_conflict_count >= old_conflict_count:
+                continue
+
+            after_total = sum(
+                _organisation_conflicts(records, organisations)
+                for records in next_state.values()
+            )
+            if after_total >= before_total:
+                continue
+
+            next_swaps = swaps + [{
+                "team_id": conflicting_team["team_id"],
+                "from_group": conflict_group,
+                "swapped_with": candidate_team["team_id"],
+                "to_group": candidate_group,
+            }]
+            resolved = search(next_state, next_swaps)
+            if resolved is not None:
+                return resolved
+
+        failed_states.add(key)
+        return None
+
+    resolved = search(initial, [])
+    if resolved is None:
+        raise ValueError(
+            "Cannot resolve organisation conflicts without creating another conflict"
+        )
+    return resolved
+
+
 def generate_groups(
     team_ids: list[str] | None = None,
     *,
@@ -243,6 +376,8 @@ def generate_groups(
             else (group_count - 1 - pos_in_round)
         )
         buckets[group_names[group_idx]].append(seed_rec)
+
+    buckets, organisation_swaps = _resolve_organisation_conflicts(buckets)
 
     target_slot_size = max(group_size, math.ceil(total_teams / group_count))
     if num_groups is not None:
@@ -294,6 +429,7 @@ def generate_groups(
         "total_byes": total_byes,
         "groups": grouped_result,
         "assignments": assignments,
+        "organisation_swaps": organisation_swaps,
     }
 
 
@@ -369,6 +505,16 @@ def assign_team_to_group(
             )
 
     group_rows = [row for row in rows if row["group_name"] == normalized_group]
+    new_organisation = _normalized_organisation(cleaned_tid)
+    if new_organisation is not None and any(
+        not row["is_bye"]
+        and _normalized_organisation(row["team_id"]) == new_organisation
+        for row in group_rows
+    ):
+        raise ValueError(
+            f"Organisation conflict: {cleaned_tid} shares an organisation "
+            f"with a team already in group {normalized_group}"
+        )
     if slot is not None:
         if isinstance(slot, bool) or not isinstance(slot, int) or slot < 1:
             raise ValueError("Slot must be a positive integer (>= 1)")
@@ -449,6 +595,20 @@ def validate_groups(
             )
         if is_cheating_disqualified(tid):
             errors.append(f"Disqualified team in groups: {tid}")
+
+    organisations_by_group: dict[str, set[str]] = {}
+    for row in rows:
+        if row["is_bye"]:
+            continue
+        organisation = _normalized_organisation(row["team_id"])
+        if organisation is None:
+            continue
+        seen = organisations_by_group.setdefault(row["group_name"], set())
+        if organisation in seen:
+            errors.append(
+                f"Organisation conflict in group {row['group_name']}: {organisation}"
+            )
+        seen.add(organisation)
 
     if expected_team_ids is not None:
         expected = {str(tid).strip() for tid in expected_team_ids if str(tid).strip()}

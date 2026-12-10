@@ -118,3 +118,81 @@ def test_team_time_conflict(setup_scheduling):
         scheduling.schedule_match(
             "M2", "2026-12-15", "10:00", venue="Arena 2"
         )
+
+
+def test_team_must_have_sixty_minutes_rest_between_series(setup_scheduling):
+    scheduling.schedule_match(
+        "M1", "2026-12-15", "10:00", timezone="Asia/Kolkata"
+    )
+    scheduling.get_match = lambda match_id: {
+        "match_id": match_id,
+        "team_a": "T1",
+        "team_b": "T3",
+        "status": "scheduled",
+    }
+
+    with pytest.raises(ValueError, match="60 minutes"):
+        scheduling.schedule_match(
+            "M2", "2026-12-15", "10:59", timezone="Asia/Kolkata"
+        )
+
+    result = scheduling.schedule_match(
+        "M2", "2026-12-15", "11:00", timezone="Asia/Kolkata"
+    )
+    assert result["status"] == "scheduled"
+
+
+def test_maximum_eight_series_per_day(setup_scheduling):
+    scheduling.get_match = lambda match_id: {
+        "match_id": match_id,
+        "team_a": f"A{match_id}",
+        "team_b": f"B{match_id}",
+        "status": "scheduled",
+    }
+    for number in range(1, 9):
+        scheduling.schedule_match(
+            f"M{number}",
+            "2026-12-15",
+            f"{number:02}:00",
+            timezone="Asia/Kolkata",
+        )
+
+    with pytest.raises(ValueError, match="maximum of 8"):
+        scheduling.schedule_match(
+            "M9", "2026-12-15", "09:00", timezone="Asia/Kolkata"
+        )
+
+
+def test_server_selection_uses_lowest_average_supplied_ping(setup_scheduling):
+    regions = {"T1": "west", "T2": "south"}
+    pings = {
+        "west": {"server-a": 20, "server-b": 60},
+        "south": {"server-a": 80, "server-b": 20},
+    }
+
+    assert scheduling.select_server_by_ping("T1", "T2", regions, pings) == "server-b"
+    result = scheduling.schedule_match(
+        "M1",
+        "2026-12-15",
+        "10:00",
+        team_regions=regions,
+        regional_ping_table=pings,
+    )
+    assert result["server"] == "server-b"
+
+
+def test_server_selection_rejects_missing_or_invalid_ping_data():
+    with pytest.raises(ValueError, match="required"):
+        scheduling.select_server_by_ping(
+            "T1", "T2", {"T1": "west"}, {"west": {"server-a": 10}}
+        )
+    with pytest.raises(ValueError, match="finite and non-negative"):
+        scheduling.select_server_by_ping(
+            "T1",
+            "T2",
+            {"T1": "west", "T2": "south"},
+            {
+                "west": {"server-a": -1},
+                "south": {"server-a": 10},
+            },
+        )
