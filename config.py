@@ -9,4 +9,13 @@ PLAYERS_CSV = DATA_DIR / "players.csv"
 TEAM_PENALTIES_CSV = DATA_DIR / "team_penalties.csv"
 PLAYER_PAYOUTS_CSV = DATA_DIR / "player_payouts.csv"
 TEAM_PAYOUT_SUMMARIES_CSV = DATA_DIR / "team_payout_summaries.csv"
+SEEDS_CSV = DATA_DIR / "seeds.csv"
+GROUPS_CSV = DATA_DIR / "groups.csv"
+STANDINGS_CSV = DATA_DIR / "standings.csv"
+STANDINGS_MATCHES_CSV = DATA_DIR / "standings_matches.csv"
+BRACKET_CSV = DATA_DIR / "brackets.csv"
+MATCHES_CSV = DATA_DIR / "matches.csv"
+DISPUTES_CSV = DATA_DIR / "disputes.csv"
+SCHEDULE_CSV = DATA_DIR / "schedule.csv"
+
 
